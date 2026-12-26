@@ -800,16 +800,16 @@ public final class Hook implements IXposedHookLoadPackage {
             "com.xiaomi.sharop.AirDropShareTrampolineActivity";
     private static final AtomicBoolean SHARE_ENTRY_GUARD = new AtomicBoolean(false);
 
-    private static void ensureShareEntryEnabled(android.content.Context ctx) {
+    private static void ensureShareEntryDisabled(android.content.Context ctx) {
         try {
             if (ctx == null) return;
             android.content.ComponentName cn = new android.content.ComponentName(
                     MISHARE_PKG, TRAMPOLINE_CLASS);
             ctx.getPackageManager().setComponentEnabledSetting(cn,
-                    android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                    android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
                     android.content.pm.PackageManager.DONT_KILL_APP);
         } catch (Throwable t) {
-            warnThrottled("shareentry:enable", "enable share entry failed (ignored)", t);
+            warnThrottled("shareentry:disable", "disable duplicate MiShare entry failed (ignored)", t);
         }
     }
 
@@ -833,12 +833,13 @@ public final class Hook implements IXposedHookLoadPackage {
                                     || !TRAMPOLINE_CLASS.equals(cn.getClassName())) return;
                             int state = param.args[1] instanceof Integer
                                     ? (Integer) param.args[1] : 0;
-                            if (state == android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-                                    || state == android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER
-                                    || state == android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED) {
+                            if (state == android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                                    || state == android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DEFAULT) {
+                                // MiShare 会把自己的「与Apple设备互传」入口重新启用；
+                                // 我们只保留自己的「与iPhone设备互传」入口，所以拦住启用。
                                 param.setResult(null);
                                 infoThrottled("shareentry:blocked",
-                                        "blocked disable of AirDrop share entry (state=" + state + ")");
+                                        "blocked enable of MiShare share entry (state=" + state + ")");
                             }
                         } catch (Throwable ignored) { }
                     }
@@ -849,9 +850,9 @@ public final class Hook implements IXposedHookLoadPackage {
         }
         try {
             android.content.Context ctx = currentApplication();
-            if (ctx != null) ensureShareEntryEnabled(ctx);
+            if (ctx != null) ensureShareEntryDisabled(ctx);
         } catch (Throwable ignored) { }
-        Log.i(TAG, "Loaded in MIShare: share entry keeper");
+        Log.i(TAG, "Loaded in MIShare: MiShare duplicate entry hidden");
     }
 
     // ---- BLE 低延迟扫描/广播 -------------------------------------------------
@@ -1134,7 +1135,7 @@ public final class Hook implements IXposedHookLoadPackage {
             return;
         }
         acquireDiscoveryWakeLock(ctx);
-        ensureShareEntryEnabled(ctx);
+        ensureShareEntryDisabled(ctx);
         boolean btAudio = BtAudioCompat.isAudioActive(ctx);
         if (btAudio != sBtAudioActive) {
             sBtAudioActive = btAudio;
@@ -1251,11 +1252,16 @@ public final class Hook implements IXposedHookLoadPackage {
                     }
                 }
                 if (self) continue;
+                boolean isResp = (data[2] & 0x80) != 0;
+                if (rx <= 16) {
+                    Log.i(TAG, "mDNS rx " + (isResp ? "response" : "query")
+                            + " from " + from + " len=" + len);
+                }
                 if (src6 != null && src6.isLinkLocalAddress()) {
                     sLastMdnsPeer = src6;
                     cachePeer(ctx, src6);
                 }
-                if ((data[2] & 0x80) == 0) continue;   // iPhone 的查询包：只记地址，不扇出
+                if (!isResp) continue;   // iPhone 的查询包：只记地址，不扇出
                 long h = 0;
                 int n = Math.min(len, 48);
                 for (int k = 0; k < n; k++) h = h * 31 + (data[k] & 0xff);
@@ -1566,6 +1572,9 @@ public final class Hook implements IXposedHookLoadPackage {
                                 sSendPendingUntil = 0;
                                 stopAutoCloseMonitor();
                                 broadcastSendMode(ctx, true);
+                                // 发送页已经由我们自己的入口打开；立刻把 MiShare 自带的
+                                // trampoline 重新禁用，避免分享面板出现第二个入口。
+                                ensureShareEntryDisabled(ctx);
                             } else if (!sSendMode) {
                                 sSendPendingUntil = 0;
                                 startAutoCloseMonitor(ctx);
@@ -1783,6 +1792,14 @@ public final class Hook implements IXposedHookLoadPackage {
                                             ack0.setPackage("org.haotian.xoscompat");
                                             c.sendBroadcast(ack0);
                                             Log.i(TAG, "tile: started AirDrop receive silently");
+                                            return;
+                                        }
+                                        boolean sendPageAlreadyOpen;
+                                        synchronized (PAGE_LOCK) {
+                                            sendPageAlreadyOpen = sPageCount > 0 && isSending();
+                                        }
+                                        if (sendPageAlreadyOpen) {
+                                            Log.i(TAG, "share broadcast ignored: send page already open");
                                             return;
                                         }
                                         android.content.ClipData clip =
@@ -2099,9 +2116,72 @@ public final class Hook implements IXposedHookLoadPackage {
     // Advanced hook: gallery share grid -> standard AirDrop activity dispatch
     // ---------------------------------------------------------------------------------------------
 
+    private static void hookHideDuplicateShareEntry(final ClassLoader cl) {
+        try {
+            Class<?> apm = loadClass(cl, "android.app.ApplicationPackageManager");
+            if (apm == null) return;
+            final java.util.concurrent.atomic.AtomicBoolean logged =
+                    new java.util.concurrent.atomic.AtomicBoolean(false);
+            XC_MethodHook filter = new XC_MethodHook() {
+                @Override protected void afterHookedMethod(MethodHookParam param) {
+                    try {
+                        Object r = param.getResult();
+                        if (!(r instanceof java.util.List)) return;
+                        java.util.List<?> list = (java.util.List<?>) r;
+                        java.util.ArrayList<Object> out = new java.util.ArrayList<Object>(list.size());
+                        boolean removed = false;
+                        for (Object o : list) {
+                            if (o instanceof android.content.pm.ResolveInfo) {
+                                android.content.pm.ResolveInfo ri = (android.content.pm.ResolveInfo) o;
+                                if (ri.activityInfo != null
+                                        && MISHARE_PKG.equals(ri.activityInfo.packageName)
+                                        && AIRDROP_TRAMPOLINE.equals(ri.activityInfo.name)) {
+                                    removed = true;
+                                    continue;
+                                }
+                            }
+                            out.add(o);
+                        }
+                        if (removed) {
+                            param.setResult(out);
+                            if (logged.compareAndSet(false, true)) {
+                                Log.i(TAG, "Loaded in IntentResolver: hid MiShare AirDrop duplicate target");
+                            }
+                        }
+                    } catch (Throwable ignored) { }
+                }
+            };
+            int n = 0;
+            java.lang.reflect.Method m1 = findDeclaredMethod(apm, "queryIntentActivities",
+                    android.content.Intent.class, int.class);
+            if (hookQuietly("resolver:hide-activities", m1, filter)) n++;
+            try {
+                java.lang.reflect.Method m2 = findDeclaredMethod(apm, "queryIntentActivitiesAsUser",
+                        android.content.Intent.class, int.class, android.os.UserHandle.class);
+                if (hookQuietly("resolver:hide-activities-user", m2, filter)) n++;
+            } catch (Throwable ignored) { }
+            try {
+                java.lang.reflect.Method m3 = findDeclaredMethod(apm, "queryIntentActivityOptions",
+                        android.content.ComponentName.class, android.content.Intent[].class,
+                        android.content.Intent.class, int.class);
+                if (hookQuietly("resolver:hide-options", m3, filter)) n++;
+            } catch (Throwable ignored) { }
+            Log.i(TAG, "Loaded in IntentResolver: share target filter hooks=" + n);
+        } catch (Throwable t) {
+            warnThrottled("resolver:hide-install", "hide duplicate share entry install failed (ignored)", t);
+        }
+    }
+
     private static void hookIntentResolver(ClassLoader cl) {
         if (!RESOLVER_INSTALLED.compareAndSet(false, true)) {
             return;
+        }
+        // 分享面板里 MiShare 自带「与Apple设备互传」和我们兜底入口会同时出现；
+        // 只在系统分享解析器里隐藏 MiShare 那个，保留「与iPhone设备互传」。
+        try {
+            hookHideDuplicateShareEntry(cl);
+        } catch (Throwable t) {
+            warnThrottled("resolver:hide", "hide duplicate share entry failed (ignored)", t);
         }
         final Class<?> stub;
         try {

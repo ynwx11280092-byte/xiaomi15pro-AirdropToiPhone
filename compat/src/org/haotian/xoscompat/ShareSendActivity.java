@@ -6,8 +6,15 @@ import android.content.ComponentName;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
+import android.util.Log;
 
-/** 分享面板兜底入口：MiShare 自己把 AirDrop 分享组件禁用时，仍可通过这里直接投送。 */
+/**
+ * 分享面板唯一入口「与iPhone设备互传」。
+ *
+ * MiShare 自带的「与Apple设备互传」入口被隐藏（组件保持禁用），这里临时用 root
+ * 启用 MiShare 的 trampoline，把完整分享 Intent 交给它；发送页打开后 Hook 会立刻
+ * 再把 trampoline 禁用，避免分享面板里出现第二个入口。
+ */
 public class ShareSendActivity extends Activity {
     private static final String MISHARE_PKG = "com.miui.mishare.connectivity";
     private static final String TRAMPOLINE = "com.xiaomi.sharop.AirDropShareTrampolineActivity";
@@ -19,13 +26,13 @@ public class ShareSendActivity extends Activity {
         if (src == null) { finish(); return; }
         new Thread(new Runnable() {
             @Override public void run() {
-                try {
-                    AirDropOpener.enableShareEntryViaRoot();
-                    Thread.sleep(400L);
-                } catch (Throwable ignored) { }
                 grantAll(src);
                 try {
-                    Intent fwd = new Intent(src);
+                    AirDropOpener.enableShareEntryViaRoot();
+                    Thread.sleep(450L);
+                } catch (Throwable ignored) { }
+                try {
+                    final Intent fwd = new Intent(src);
                     fwd.setComponent(new ComponentName(MISHARE_PKG, TRAMPOLINE));
                     fwd.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                     runOnUiThread(new Runnable() {
@@ -33,21 +40,25 @@ public class ShareSendActivity extends Activity {
                             try {
                                 startActivity(fwd);
                             } catch (Throwable t) {
+                                Log.w("HaotianBle", "ShareSendActivity start failed: " + t);
+                                AirDropOpener.disableShareEntryViaRoot();
                                 AirDropOpener.openSend(ShareSendActivity.this, src);
                             }
                             finish();
                         }
                     });
                 } catch (Throwable t) {
+                    Log.w("HaotianBle", "ShareSendActivity forward failed: " + t);
                     runOnUiThread(new Runnable() {
                         @Override public void run() {
+                            AirDropOpener.disableShareEntryViaRoot();
                             AirDropOpener.openSend(ShareSendActivity.this, src);
                             finish();
                         }
                     });
                 }
             }
-        }, "HaotianShareEntry").start();
+        }, "HaotianShareSend").start();
     }
 
     private void grantAll(Intent src) {

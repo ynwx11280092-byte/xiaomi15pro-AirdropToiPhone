@@ -40,7 +40,7 @@
         </receiver>
         <activity
             android:name="org.haotian.xoscompat.ShareSendActivity"
-            android:label="与iPhone隔空投送"
+            android:label="与iPhone设备互传"
             android:icon="@drawable/ic_airdrop_mishare"
             android:theme="@android:style/Theme.Translucent.NoTitleBar"
             android:exported="true"

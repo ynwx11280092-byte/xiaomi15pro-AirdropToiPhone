@@ -12,6 +12,10 @@ public abstract class XC_MethodHook {
         public Object[] args;
 
         public void setResult(Object result) {}
+
+        public Object getResult() { return null; }
+
+        public Throwable getThrowable() { return null; }
     }
 
     public class Unhook {}

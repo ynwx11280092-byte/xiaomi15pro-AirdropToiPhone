@@ -19,7 +19,7 @@
 ## 安装
 
 1. 打开 Wi-Fi，确认没有正在运行的 AirDrop 会话。
-2. 在 KernelSU/SukiSU 里刷入 `release/Xiaomi-iPhone_Airdrop-2.0.2-combined.zip`。
+2. 在 KernelSU/SukiSU 里刷入 `release/Xiaomi-iPhone_Airdrop-2.0.3-combined.zip`。
 3. 打开 LSPosed，启用「与iPhone隔空投送」，作用域勾选小米互传和系统分享。
 4. 重启手机。
 5. 安装后先跑一次检查：
@@ -37,6 +37,13 @@ su -c 'sh /data/adb/modules/haotian_airdrop/verify.sh'
 - 再短按一次关闭；等待被搜索时 60 秒没有真实文件传输自动关闭；主动投送时不自动关闭，直到手动关闭磁贴。
 - 分享面板选「与 Apple 设备互传」：直接进入 MiShare 发送页，不再弹投送/接收选择通知。
 - 传输过程通知由 MiShare 自己显示；本模块不再额外弹选择通知。
+
+## 2.0.3 只保留一个分享入口
+
+- 分享面板里去掉 MiShare 自带的「与Apple设备互传」，只保留「与iPhone设备互传」。
+- 做法：MiShare 的 `AirDropShareTrampolineActivity` 保持禁用；Hook 拦住 MiShare 重新启用它；发送页打开后再把它禁用。我们自己的入口只在投送瞬间用 root 临时启用它。
+- 另加 IntentResolver 过滤作为兜底（仅当 LSPowered 作用域包含「系统分享」时生效）。
+- 搜索结果记录：当前日志缓冲只保留到 21:16，没有找到成功的 Apple 发现记录；所有抓到的搜索都是 `fanout=0` / `clearDiscoveredPeers: cleared 0`。唯一历史记录是缓存对端 `fe80::34ec:6fff:feee:5750`。
 
 ## 2.0.2 搜索与返回修复
 
@@ -98,7 +105,7 @@ su -c 'sh /data/adb/modules/haotian_airdrop/verify.sh'
 
 ## 文件
 
-- 组合包：`release/Xiaomi-iPhone_Airdrop-2.0.2-combined.zip`
+- 组合包：`release/Xiaomi-iPhone_Airdrop-2.0.3-combined.zip`
 - 单独 APK：`release/Haotian-XOS-Compat.apk`
 - 校验：`release/SHA256SUMS`
 - 完整更新记录：`CHANGELOG.md`
