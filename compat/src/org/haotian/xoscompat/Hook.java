@@ -840,6 +840,17 @@ public final class Hook implements IXposedHookLoadPackage {
                                 param.setResult(null);
                                 infoThrottled("shareentry:blocked",
                                         "blocked enable of MiShare share entry (state=" + state + ")");
+                            } else if (state == android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                                    || state == android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER
+                                    || state == android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED) {
+                                int pc;
+                                synchronized (PAGE_LOCK) { pc = sPageCount; }
+                                if (pc > 0) {
+                                    // 发送页还开着时不能禁用：MiShare 看到入口不可用会直接关页，表现为闪退。
+                                    param.setResult(null);
+                                    infoThrottled("shareentry:blocked",
+                                            "blocked disable while send page open (state=" + state + ")");
+                                }
                             }
                         } catch (Throwable ignored) { }
                     }
@@ -848,11 +859,7 @@ public final class Hook implements IXposedHookLoadPackage {
         } catch (Throwable t) {
             warnThrottled("shareentry:install", "share entry guard install failed (ignored)", t);
         }
-        try {
-            android.content.Context ctx = currentApplication();
-            if (ctx != null) ensureShareEntryDisabled(ctx);
-        } catch (Throwable ignored) { }
-        Log.i(TAG, "Loaded in MIShare: MiShare duplicate entry hidden");
+        Log.i(TAG, "Loaded in MIShare: MiShare duplicate entry guard");
     }
 
     // ---- BLE 低延迟扫描/广播 -------------------------------------------------
@@ -1135,7 +1142,6 @@ public final class Hook implements IXposedHookLoadPackage {
             return;
         }
         acquireDiscoveryWakeLock(ctx);
-        ensureShareEntryDisabled(ctx);
         boolean btAudio = BtAudioCompat.isAudioActive(ctx);
         if (btAudio != sBtAudioActive) {
             sBtAudioActive = btAudio;
@@ -1572,9 +1578,6 @@ public final class Hook implements IXposedHookLoadPackage {
                                 sSendPendingUntil = 0;
                                 stopAutoCloseMonitor();
                                 broadcastSendMode(ctx, true);
-                                // 发送页已经由我们自己的入口打开；立刻把 MiShare 自带的
-                                // trampoline 重新禁用，避免分享面板出现第二个入口。
-                                ensureShareEntryDisabled(ctx);
                             } else if (!sSendMode) {
                                 sSendPendingUntil = 0;
                                 startAutoCloseMonitor(ctx);
@@ -1584,6 +1587,10 @@ public final class Hook implements IXposedHookLoadPackage {
                             synchronized (PAGE_LOCK) {
                                 if (sPageCount > 0) sPageCount--;
                                 gen = sPageGeneration;
+                            }
+                            if (sendPage) {
+                                // 页面已经关闭，再隐藏 MiShare 自带入口；此时禁用不会影响发送页。
+                                ensureShareEntryDisabled(ctx);
                             }
                             new android.os.Handler(android.os.Looper.getMainLooper())
                                     .postDelayed(new Runnable() {
