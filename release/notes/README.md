@@ -1,13 +1,13 @@
 # 历代更新说明（每版一份）
 
-> 以前这些说明散在本地 `archive/legacy/`，还被 `.gitignore` 挡着，GitHub 上看不到；现在全部收进 `release/notes/`，每版一个文件，全部改成大白话，并把“先接收预热、再搜索”的原理写清楚了。
+> 以前这些说明散在本地 `archive/legacy/`，还被 `.gitignore` 挡着，GitHub 上看不到；现在全部收进 `release/notes/`，每版一个文件，写法也尽量贴近平时说话，并把“先接收预热、再搜索”的原理写清楚了。
 
 > 历史安装包每个约 11MB，体积大，没重复塞进 Git；下表的 SHA256 用来核对包。更新说明本身都在本目录。
 
 
 ## 快速入口
 
-- 完整更新记录（人话版）：[CHANGELOG.md](../../CHANGELOG.md)
+- 完整更新记录：[CHANGELOG.md](../../CHANGELOG.md)
 - 原理专题：[docs/receive-prewarm-principle.md](../../docs/receive-prewarm-principle.md)
 - 当前版本组合包：[release/Xiaomi-iPhone_Airdrop-3.2.0-combined.zip](../Xiaomi-iPhone_Airdrop-3.2.0-combined.zip)
 

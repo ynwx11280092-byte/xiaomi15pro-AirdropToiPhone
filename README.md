@@ -5,7 +5,7 @@
 > 当前最新：**3.2.0**（2026-12-27）。这版主要修“进分享入口卡一下”，并把“先接收预热、再搜索”的原理和历代更新记录全部写清楚了。
 >
 > 直接看：
-> - 更新记录（人话版）：[CHANGELOG.md](CHANGELOG.md)
+> - 更新记录：[CHANGELOG.md](CHANGELOG.md)
 > - 历代每版说明：[release/notes/](release/notes/README.md)
 > - 为什么先接收再搜索更容易搜到：[docs/receive-prewarm-principle.md](docs/receive-prewarm-principle.md)
 
@@ -62,7 +62,7 @@ su -c 'sh /data/adb/modules/haotian_airdrop/verify.sh'
 | 成功缓存命中 | 约 0.2～0.3 秒 | 最快 0.26～0.86 秒 |
 | 冷启动第一次 | 约 1 秒 | XOS 无线电启动 3.5～4.4 秒后再加 `/Discover`，通常 6～7 秒；页面会显示搜索中，不是卡死 |
 
-## 为什么“先接收预热、再搜索”更容易搜到（人话原理）
+## 为什么“先接收预热、再搜索”更容易搜到（通俗原理）
 
 这是本人实测摸出来、后来用日志对上的：
 

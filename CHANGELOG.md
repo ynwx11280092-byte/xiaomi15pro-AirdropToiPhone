@@ -1,6 +1,6 @@
-# 更新记录（人话版）
+# 更新记录
 
-> 以前这些记录写得像提交日志，干巴巴的。这次全部改成大白话：每版都尽量说清楚“改了啥、为啥改、本人实测看到了啥”。
+> 这里按版本从新到旧记，每版尽量把“改了啥、为啥改、本人实测看到了啥”说清楚，写法也尽量贴近平时说话。
 >
 > 想先搞懂“为什么先接收预热、再搜索就能搜到苹果”，看这篇专题：**[docs/receive-prewarm-principle.md](docs/receive-prewarm-principle.md)**。每版的单独说明文件都在 **[release/notes/](release/notes/README.md)**。
 >
@@ -10,7 +10,7 @@
 
 ## v3.2.0 - 2026-12-27：进“与iPhone互传”不再卡一下
 
-**人话总结：** 3.1.0 的接收预热本身没问题，问题出在“判断 XOS 有没有在跑”的方法上；判断错了，热复用也会白等 4.5 秒，点完分享就像卡住一样。这版把判断修好，并且把冷启动预热改成不阻塞：接收先拿到无线电，页面马上打开，不再等 XOS 或 iPhone 查询。
+**简单说：** 3.1.0 的接收预热本身没问题，问题出在“判断 XOS 有没有在跑”的方法上；判断错了，热复用也会白等 4.5 秒，点完分享就像卡住一样。这版把判断修好，并且把冷启动预热改成不阻塞：接收先拿到无线电，页面马上打开，不再等 XOS 或 iPhone 查询。
 
 ### 卡顿到底卡在哪
 
@@ -80,7 +80,7 @@
 
 ## v3.1.0 - 2026-12-27：把“先开接收页、再回搜索页”这套操作自动化了
 
-**人话总结：** 本人实测发现：iPhone 正在搜小米时，先打开小米“等待被苹果搜索”的接收页，等一会儿，再回到小米搜苹果的发送页，就能稳定搜到 iPhone。这版把这套顺序写进了 `ShareSendActivity`，不用再手动开接收页；同时第一次把“为什么这样能成”在日志上对上了。
+**简单说：** 本人实测发现：iPhone 正在搜小米时，先打开小米“等待被苹果搜索”的接收页，等一会儿，再回到小米搜苹果的发送页，就能稳定搜到 iPhone。这版把这套顺序写进了 `ShareSendActivity`，不用再手动开接收页；同时第一次把“为什么这样能成”在日志上对上了。
 
 ### 本人实测发现的土办法
 
@@ -158,7 +158,7 @@ AwdlManager: acquire(AirDropSend, sender=true),
 
 ## v3.0.0 - 2026-12-27：发现子系统大重构，mDNS 记录 + 成功缓存 + 自动恢复
 
-**人话总结：** 之前搜索是“问出去就看命”，这版开始把每次 mDNS 应答、每次 `/Discover` 成功/失败都记下来；成功过的包能下次直接重放；旧端点连不上会自动拉黑、清缓存、重新发一轮查询；成功后还会把刷新续上，防止 9.5 秒掉设备。
+**简单说：** 之前搜索是“问出去就看命”，这版开始把每次 mDNS 应答、每次 `/Discover` 成功/失败都记下来；成功过的包能下次直接重放；旧端点连不上会自动拉黑、清缓存、重新发一轮查询；成功后还会把刷新续上，防止 9.5 秒掉设备。
 
 ### 改了啥
 
@@ -195,7 +195,7 @@ AwdlManager: acquire(AirDropSend, sender=true),
 
 ## v2.2.7 - 2026-12-26：冷启动 `/Discover` 与后台查询收尾
 
-**人话总结：** 这版把“第一次为什么 30 秒不出现”和“切后台还在发查询”两件事收了尾。
+**简单说：** 这版把“第一次为什么 30 秒不出现”和“切后台还在发查询”两件事收了尾。
 
 - 23:21 本人实测热复用：页面→Peer discovered **0.17s / 0.43s / 0.20s**；23:01 那轮稳 91 秒（refresh 77 次，silentMs=27）。
 - 23:22 冷启动复现：mDNS 已经拿到 iPhone 应答，但 `/Discover` 先 `LINK_ERROR`、再 `CONNECT_FAILED`，然后 `AirDropService` 休眠 30 秒。处理：冷启动等 XOS settle 1.5 秒再主动查询；settle 期间收到 iPhone 查询仍先单播回问（排队，settle 结束补发）。
@@ -207,7 +207,7 @@ AwdlManager: acquire(AirDropSend, sender=true),
 
 ## v2.2.2 - 2026-12-26：只在前台查 + 网络重绑（实测稳）
 
-**人话总结：** iPhone 一旦回包，发现其实很快；这版把“什么时候该查、XOS 换网后别绑旧 socket”修好。
+**简单说：** iPhone 一旦回包，发现其实很快；这版把“什么时候该查、XOS 换网后别绑旧 socket”修好。
 
 - 23:01:24 本人实测 iPhone 应答：RawMdnsBrowser 5ms Peer found，466ms Peer discovered；mDNS 重放 77 次，91 秒没被 eviction。
 - 失败日志：iPhone 发来 `_airdrop._tcp.local` 查询，但对我们的查询 0 应答；iPhone 面板能看到小米 ≠ iPhone 接收侧是所有人。
@@ -220,7 +220,7 @@ AwdlManager: acquire(AirDropSend, sender=true),
 
 ## v2.2.0 - 2026-12-26：第二次、第三次搜索复用热无线电
 
-**人话总结：** 慢主要慢在 XOS 冷启动，不是 mDNS 查询。这版让发送页关掉后无线电别急着释放，下次直接复用。
+**简单说：** 慢主要慢在 XOS 冷启动，不是 mDNS 查询。这版让发送页关掉后无线电别急着释放，下次直接复用。
 
 - 本人实测 XOS 冷启动 `startDomestXOsComm` → `XOS started` 约 7.3 秒；mDNS 应答 53ms，`/Discover` 0.7 秒。
 - 发送页关闭后 warm 保持：send mode 下拦截 `AirDropShareBridge.stopDiscover/releaseDiscoverAuthorization`，保留 xos0、RawMdnsBrowser、mDNS 探测；再次分享直接复用热无线电。
@@ -233,7 +233,7 @@ AwdlManager: acquire(AirDropSend, sender=true),
 
 ## v2.1.0 - 2026-12-26：不点一次就杀一次 MiShare 了
 
-**人话总结：** 之前第一次分享老失败、第二次才好，根因是点击入口时 root `pm enable` 把 MiShare 杀了；新进程的 discovery 回调直接死掉，页面开着也 0 次探测。还有“搜到了 9.5 秒又消失”的 eviction。这版把这两件事一起处理。
+**简单说：** 之前第一次分享老失败、第二次才好，根因是点击入口时 root `pm enable` 把 MiShare 杀了；新进程的 discovery 回调直接死掉，页面开着也 0 次探测。还有“搜到了 9.5 秒又消失”的 eviction。这版把这两件事一起处理。
 
 真实复现日志（22:12:11–22:13:10）看到的：
 
@@ -251,7 +251,7 @@ AwdlManager: acquire(AirDropSend, sender=true),
 
 ## v2.0.6 - 2026-12-26：搜索优化与概率闪退
 
-**人话总结：** 这版确认发送模式没有 BLE 扫描，Apple 发现主要靠 mDNS；于是把力气花在 mDNS 上，顺手压住偶发闪退。
+**简单说：** 这版确认发送模式没有 BLE 扫描，Apple 发现主要靠 mDNS；于是把力气花在 mDNS 上，顺手压住偶发闪退。
 
 - 发送模式只有 `AirDropBleAdvertiser`（广播，不扫描）、`RawMdnsBrowser` 和我们的探测；日志全是 `fanout=0`、`clearDiscoveredPeers: cleared 0`，没有外部 Apple mDNS 包，只有历史缓存。
 - 最近对端列表（最多 6 个、15 分钟过期、持久化），对每个对端发 QU 单播；组播改为 80/200/400/800ms 阶梯，降低被 iPhone 限流的概率；TTL/HOPS 保持 255；增加外部 rx 日志。
@@ -261,7 +261,7 @@ AwdlManager: acquire(AirDropSend, sender=true),
 
 ## v2.0.5 - 2026-12-26：Android 17 上隐藏入口不生效
 
-**人话总结：** `pm disable-user` 在 Android 17 上返回 state=3，被 PackageManager 判非法，禁用实际没生效；换成 `pm disable`（state=2）才真正管用。
+**简单说：** `pm disable-user` 在 Android 17 上返回 state=3，被 PackageManager 判非法，禁用实际没生效；换成 `pm disable`（state=2）才真正管用。
 
 - BootReceiver 加 `MY_PACKAGE_REPLACED`，APK 更新/开机都重新隐藏 MiShare 自带入口；
 - 投送启动写时间戳（`haotian_share_launch`），Hook 只在 20 秒窗口放行，其余时间自动隐藏；
@@ -272,7 +272,7 @@ AwdlManager: acquire(AirDropSend, sender=true),
 
 ## v2.0.4 - 2026-12-26：点进“与iPhone设备互传”就闪退
 
-**人话总结：** 2.0.3 在发送页 `onResume` 就把 trampoline 禁用，MiShare 发现入口不可用会立刻关页；改成发送页打开期间保持启用、拦住 MiShare 的禁用，页面真正销毁后再隐藏。
+**简单说：** 2.0.3 在发送页 `onResume` 就把 trampoline 禁用，MiShare 发现入口不可用会立刻关页；改成发送页打开期间保持启用、拦住 MiShare 的禁用，页面真正销毁后再隐藏。
 
 - 本人实测：从入口进入后连续 5.6 秒轮询都是 `AirDropShareDialogActivity`，页面稳定停留；分享面板仍只有一个 AirDrop 入口。
 
@@ -280,7 +280,7 @@ AwdlManager: acquire(AirDropSend, sender=true),
 
 ## v2.0.3 - 2026-12-26：分享面板只留一个入口
 
-**人话总结：** 把 MiShare 自带的「与Apple设备互传」藏掉，只保留「与iPhone设备互传」；MiShare 想重新启用会被 Hook 拦，解析器侧再加一层过滤兜底。
+**简单说：** 把 MiShare 自带的「与Apple设备互传」藏掉，只保留「与iPhone设备互传」；MiShare 想重新启用会被 Hook 拦，解析器侧再加一层过滤兜底。
 
 - 做法：`AirDropShareTrampolineActivity` 保持禁用；Hook 拦住重新启用；从我们的入口投送时临时启用，发送页打开后再禁用；IntentResolver 侧过滤（需 LSPosed 作用域含系统分享）。
 - 检查当时日志：没有成功发现 Apple 的记录，`fanout=0`、`clearDiscoveredPeers: cleared 0`；接收页 68 个 rx 包全是本机回环，没有外部 Apple mDNS 包；唯一历史缓存地址 `fe80::34ec:6fff:feee:5750`。
@@ -289,7 +289,7 @@ AwdlManager: acquire(AirDropSend, sender=true),
 
 ## v2.0.2 - 2026-12-26：mDNS TTL 255 与返回键
 
-**人话总结：** 小米搜不到 Apple 的一个硬伤：自建 mDNS 查询没设组播 TTL/HOPS，默认 1，被 iPhone 的 mDNSResponder 丢了；改成 255 后至少包能送到。
+**简单说：** 小米搜不到 Apple 的一个硬伤：自建 mDNS 查询没设组播 TTL/HOPS，默认 1，被 iPhone 的 mDNSResponder 丢了；改成 255 后至少包能送到。
 
 - 修发送页侧边返回/返回键无效：MiShare 空闲自动 finish 仍拦，但本人实测主动返回（返回键、侧滑、predictive back）放行；日志 `allow send page finishAfterTransition for user back`，页面正常关闭。
 - 当时还没在 iPhone 在线状态下确认搜索列表结果，只确认 TTL 日志和返回行为；后面版本才把“iPhone 回包”跑通。
@@ -298,7 +298,7 @@ AwdlManager: acquire(AirDropSend, sender=true),
 
 ## v2.0.1 - 2026-12-26：分享入口不见了，补个兜底
 
-**人话总结：** MiShare 空闲时把 trampoline 禁用了，分享面板里就没有发送入口；这版加了我们自己的入口「与iPhone隔空投送」（`ShareSendActivity`），并让 Hook 拦住 MiShare 的禁用、在进程启动/开机时重新启用。
+**简单说：** MiShare 空闲时把 trampoline 禁用了，分享面板里就没有发送入口；这版加了我们自己的入口「与iPhone隔空投送」（`ShareSendActivity`），并让 Hook 拦住 MiShare 的禁用、在进程启动/开机时重新启用。
 
 - 本人实测：trampoline 处于禁用状态时，从「与iPhone隔空投送」进入，能 root 重新启用并打开 `AirDropShareDialogActivity`；分享面板查询 SEND 能解析到 `org.haotian.xoscompat/.ShareSendActivity`。
 - 发送模式仍受 finish 拦截保护；关磁贴仍 force-stop MiShare/AirDropService 并结束无线电。
@@ -307,7 +307,7 @@ AwdlManager: acquire(AirDropSend, sender=true),
 
 ## v2.0.0 - 2026-12-25：直接投送、不弹选择，关磁贴才收尾
 
-**人话总结：** 把“投送/接收”选择通知和压暗层拿掉，点「与 Apple 设备互传」直接进发送页；发送中不自动关，直到手动关磁贴；接收等待改成 60 秒无传输才自动关。
+**简单说：** 把“投送/接收”选择通知和压暗层拿掉，点「与 Apple 设备互传」直接进发送页；发送中不自动关，直到手动关磁贴；接收等待改成 60 秒无传输才自动关。
 
 - 去掉选择通知/压暗层，只保留 MiShare 自己的传输过程通知；主动投送期间拦截发送页 finish/finishAfterTransition，直到关磁贴才 root 停止 MiShareService/AirDropService、force-stop 小米互传、结束无线电、恢复 Wi-Fi。
 - 搜索提速：mDNS 30/60/100/180ms 阶梯，每个节拍发 QU 单播，扇出 50 次/秒、重复抑制 400ms；唤醒锁 30 分钟。
@@ -320,7 +320,7 @@ AwdlManager: acquire(AirDropSend, sender=true),
 
 ## v1.9.5 - 2026-12-20：开关、磁贴与自检收尾
 
-**人话总结：** 把磁贴冷启动、点击去抖、唤醒锁、50502 兼容、校准时间戳、verify 误报和磁贴残留收了一遍尾。
+**简单说：** 把磁贴冷启动、点击去抖、唤醒锁、50502 兼容、校准时间戳、verify 误报和磁贴残留收了一遍尾。
 
 - MiShare 没运行时短按磁贴打不开：root 改 `start-foreground-service`，Hook 在 `MiShareService.onStartCommand` 统一登记 AirDrop 启动、唤醒锁和空闲监控。
 - 控制中心一次点击下发两次导致刚开就关：磁贴加 800ms 去抖。
@@ -334,7 +334,7 @@ AwdlManager: acquire(AirDropSend, sender=true),
 
 ## v1.9.2 - 2026-12-20：蓝牙耳机连着时搜索也能快
 
-**人话总结：** 以前蓝牙耳机一连接，搜索就明显变慢（旧逻辑 2 秒后降到 1～5 秒一次）；这版取消降速，把发现节奏和 BLE 参数拉满，关开关就停，不产生后台任务。
+**简单说：** 以前蓝牙耳机一连接，搜索就明显变慢（旧逻辑 2 秒后降到 1～5 秒一次）；这版取消降速，把发现节奏和 BLE 参数拉满，关开关就停，不产生后台任务。
 
 - 蓝牙耳机连接后不再降速：前 2 秒 40ms、2～5 秒 80ms、5～15 秒 150ms、之后 250ms；响应扇出上限 10 次/秒提到 30 次/秒。
 - 缓存到 iPhone 地址后每个节拍都发 QU 单播；页面 resume 立即重置发现节奏；搜索期间持 10 分钟唤醒锁。
@@ -346,7 +346,7 @@ AwdlManager: acquire(AirDropSend, sender=true),
 
 ## v1.9.1 - 2026-12-07：双开 UID、崩页与自检
 
-**人话总结：** 修 XosBridge 起不来、trampoline 崩页、50402 不识别，并加了使用前检查脚本。
+**简单说：** 修 XosBridge 起不来、trampoline 崩页、50402 不识别，并加了使用前检查脚本。
 
 - 修 XOS Bridge 起不来：HyperOS 4 双开环境 `cmd package list -U` 返回 `uid:10129,1010129`，旧正则按行尾单个数字匹配到空，supervisor 每 60 秒退出。现在按 `cmd package list -U`、`dumpsys package userId=`、应用数据目录所有者三级解析。
 - 修分享面板点「与 Apple 设备互传」崩溃：旧代码在 trampoline `onCreate` 前直接 finish 并跳过原方法，MiShare 5.5.1 抛 `SuperNotCalledException`；现在先跑原生命周期，再在 after 钩子里关。
@@ -357,7 +357,7 @@ AwdlManager: acquire(AirDropSend, sender=true),
 
 ## v1.9.0 - 2026-12-07：换机型别硬套
 
-**人话总结：** 加 profile 自动检测和通用固件/频点配置，避免换机型时把 haotian 的配置和内核模块硬套上去；部分 root 管理器缺 `set_perm` 也能装。
+**简单说：** 加 profile 自动检测和通用固件/频点配置，避免换机型时把 haotian 的配置和内核模块硬套上去；部分 root 管理器缺 `set_perm` 也能装。
 
 - 找不到当前机型配置时安全停用；
 - 固件文件名、AWDL 频点不再写死，改由 profile 配置；
@@ -367,7 +367,7 @@ AwdlManager: acquire(AirDropSend, sender=true),
 
 ## v1.8.1 - 2026-12-02：磁贴跟着页面走，30 秒空闲自动关
 
-**人话总结：** 以前没主动用 AirDrop 磁贴也会亮、离开页面不灭；这版改成页面生命周期驱动，30 秒没真实流量就收尾。
+**简单说：** 以前没主动用 AirDrop 磁贴也会亮、离开页面不灭；这版改成页面生命周期驱动，30 秒没真实流量就收尾。
 
 - 磁贴跟随接收/发送页面，重启强制关闭；
 - 按 xos0 字节数判断，30 秒无真实流量自动关磁贴、会话和页面；
@@ -377,7 +377,7 @@ AwdlManager: acquire(AirDropSend, sender=true),
 
 ## v1.8 - 2026-12-01：OTA 后自动重新校准
 
-**人话总结：** 系统 OTA 改了原厂 WLAN 驱动，模块会直接停用；同内核 OTA 改成自动重新校准，同时修了磁贴开关的几个毛病。
+**简单说：** 系统 OTA 改了原厂 WLAN 驱动，模块会直接停用；同内核 OTA 改成自动重新校准，同时修了磁贴开关的几个毛病。
 
 - 修短按关闭磁贴误报“小米互传无响应、请授权 root”：不再用 `am` 退出码判断，改读固定成功标记；
 - 修长按接收页偶尔打不开：同时匹配 `topResumedActivity` 和 `ResumedActivity`，确认页面在前台再结束；
@@ -387,7 +387,7 @@ AwdlManager: acquire(AirDropSend, sender=true),
 
 ## v1.55 - 2026-11-25：图标、压暗层和选择通知
 
-**人话总结：** 这版当时在修观感和选择通知；后来 2.0.0 把压暗层/选择通知拿掉了，只保留历史记录。
+**简单说：** 这版当时在修观感和选择通知；后来 2.0.0 把压暗层/选择通知拿掉了，只保留历史记录。
 
 - QS 磁贴全彩图标被系统着色异常 → 透明背景单色图案；
 - 分享面板跳转生硬 → 加压暗层和投送/接收选择通知；
@@ -398,7 +398,7 @@ AwdlManager: acquire(AirDropSend, sender=true),
 
 ## v1.0.5 - 2026-11-23：一个组合 ZIP 装完
 
-**人话总结：** 以前模块和兼容 APK 要分开装，容易漏；这版合成一个组合 ZIP，并给小米互传版本不匹配时加了白名单和基础 Hook 回退。
+**简单说：** 以前模块和兼容 APK 要分开装，容易漏；这版合成一个组合 ZIP，并给小米互传版本不匹配时加了白名单和基础 Hook 回退。
 
 - 首次安装只需刷一个 ZIP；
 - 小米互传版本不在白名单时，Hook 不至于直接全失效，有基础回退。
@@ -407,7 +407,7 @@ AwdlManager: acquire(AirDropSend, sender=true),
 
 ## v1.0.0 - 2026-11-22：第一次能用的版本
 
-**人话总结：** 在小米 15 Pro 上第一次跑通 iPhone 隔空投送的接收和发送：内核模块 + LSPosed 兼容 APK + KernelSU 模块 + 文档，有了一个能装、能用的起点。后面所有版本都是在这上面踩坑、修坑、提速。
+**简单说：** 在小米 15 Pro 上第一次跑通 iPhone 隔空投送的接收和发送：内核模块 + LSPosed 兼容 APK + KernelSU 模块 + 文档，有了一个能装、能用的起点。后面所有版本都是在这上面踩坑、修坑、提速。
 
 ---
 
