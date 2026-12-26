@@ -2,6 +2,14 @@
 
 只记录修复过的问题和原因，不再按功能迭代展开。
 
+## v2.0.6 - 2026-12-26
+
+- 搜索判定：发送模式没有 BLE 扫描，Apple 发现依赖 mDNS；日志 `fanout=0`、无外部 rx 包，确认优化重点在 mDNS。
+- mDNS：新增最近对端列表（最多 6 个、15 分钟过期、持久化），对每个对端发 QU 单播；组播查询改为 80/200/400/800ms 阶梯，避免过高频率被 iPhone 限流；TTL 保持 255；增加外部 rx 日志。
+- 概率闪退：Hook 拦截 MiShare DisableManager 在发送页期间的禁用（仅允许我们自己的收尾禁用），入口启动改为快速重试，file:// 分享改走 root 兜底避免 FileUriExposedException。
+
+只记录修复过的问题和原因，不再按功能迭代展开。
+
 ## v2.0.5 - 2026-12-26
 
 - 修复 Android 17 根因：`pm disable-user` 的 state=3 被 PackageManager 判定 invalid，root 禁用实际没生效；全部改用 `pm disable`（state=2）。

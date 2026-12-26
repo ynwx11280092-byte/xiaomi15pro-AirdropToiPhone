@@ -63,6 +63,12 @@ public final class Hook implements IXposedHookLoadPackage {
     private static java.lang.ref.WeakReference<android.app.Activity> sLastPage;
     private static final String PEER_PREFS = "haotian_mdns_peer";
     private static long sPeerSavedAt;
+    // 最近在 xos0 上发过包的对端（iPhone 浏览 AirDrop 时会发查询，先记住地址再 QU 单播）。
+    private static final java.util.LinkedHashMap<String, java.net.Inet6Address> sPeers =
+            new java.util.LinkedHashMap<String, java.net.Inet6Address>();
+    private static final java.util.LinkedHashMap<String, Long> sPeerSeenAt =
+            new java.util.LinkedHashMap<String, Long>();
+    private static volatile boolean sAllowShareEntryDisable;
     private static final String MISHARE_PKG = "com.miui.mishare.connectivity";
     private static final String RESOLVER_PKG = "com.android.intentresolver";
     private static final String AIRDROP_TRAMPOLINE =
@@ -801,8 +807,9 @@ public final class Hook implements IXposedHookLoadPackage {
     private static final AtomicBoolean SHARE_ENTRY_GUARD = new AtomicBoolean(false);
 
     private static void ensureShareEntryDisabled(android.content.Context ctx) {
+        if (ctx == null) return;
+        sAllowShareEntryDisable = true;
         try {
-            if (ctx == null) return;
             android.content.ComponentName cn = new android.content.ComponentName(
                     MISHARE_PKG, TRAMPOLINE_CLASS);
             ctx.getPackageManager().setComponentEnabledSetting(cn,
@@ -810,6 +817,8 @@ public final class Hook implements IXposedHookLoadPackage {
                     android.content.pm.PackageManager.DONT_KILL_APP);
         } catch (Throwable t) {
             warnThrottled("shareentry:disable", "disable duplicate MiShare entry failed (ignored)", t);
+        } finally {
+            sAllowShareEntryDisable = false;
         }
     }
 
@@ -861,13 +870,12 @@ public final class Hook implements IXposedHookLoadPackage {
                             } else if (state == android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED
                                     || state == android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER
                                     || state == android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED) {
-                                int pc;
-                                synchronized (PAGE_LOCK) { pc = sPageCount; }
-                                if (pc > 0) {
-                                    // 发送页还开着时不能禁用：MiShare 看到入口不可用会直接关页，表现为闪退。
+                                if (!sAllowShareEntryDisable) {
+                                    // MiShare 自己的 DisableManager 会在发送页打开时把入口禁用，
+                                    // 页面看到入口不可用就会立刻关掉（概率闪退）。只允许我们自己的收尾禁用。
                                     param.setResult(null);
                                     infoThrottled("shareentry:blocked",
-                                            "blocked disable while send page open (state=" + state + ")");
+                                            "blocked MiShare disable of share entry (state=" + state + ")");
                                 }
                             }
                         } catch (Throwable ignored) { }
@@ -1067,7 +1075,23 @@ public final class Hook implements IXposedHookLoadPackage {
                     java.net.Inet6Address.getByAddress(null, b, nif.getIndex());
             if (a != null) {
                 sLastMdnsPeer = a;
+                recordPeer(a);
                 Log.i(TAG, "mDNS cached peer restored " + a);
+            }
+            java.util.Set<String> keys = p.getStringSet("peers", null);
+            if (keys != null) {
+                for (String k : keys) {
+                    try {
+                        if (k == null || k.length() != 32) continue;
+                        byte[] b2 = new byte[16];
+                        for (int i = 0; i < 16; i++) {
+                            b2[i] = (byte) Integer.parseInt(k.substring(i * 2, i * 2 + 2), 16);
+                        }
+                        java.net.Inet6Address a2 = (java.net.Inet6Address)
+                                java.net.Inet6Address.getByAddress(null, b2, nif.getIndex());
+                        if (a2 != null) recordPeer(a2);
+                    } catch (Throwable ignored) { }
+                }
             }
         } catch (Throwable ignored) { }
     }
@@ -1082,9 +1106,59 @@ public final class Hook implements IXposedHookLoadPackage {
             for (byte b : peer.getAddress()) {
                 sb.append(String.format("%02x", b & 0xff));
             }
+            java.util.HashSet<String> keys = new java.util.HashSet<String>();
+            synchronized (sPeers) { keys.addAll(sPeers.keySet()); }
+            keys.add(sb.toString());
             ctx.getSharedPreferences(PEER_PREFS, 0).edit()
-                    .putString("addr", sb.toString()).putLong("time", now).apply();
+                    .putString("addr", sb.toString()).putLong("time", now)
+                    .putStringSet("peers", keys).apply();
         } catch (Throwable ignored) { }
+    }
+
+    private static String peerKey(java.net.Inet6Address peer) {
+        StringBuilder sb = new StringBuilder(32);
+        for (byte b : peer.getAddress()) sb.append(String.format("%02x", b & 0xff));
+        return sb.toString();
+    }
+
+    private static void recordPeer(java.net.Inet6Address peer) {
+        if (peer == null || !peer.isLinkLocalAddress()) return;
+        try {
+            String k = peerKey(peer);
+            synchronized (sPeers) {
+                sPeers.put(k, peer);
+                sPeerSeenAt.put(k, System.currentTimeMillis());
+                while (sPeers.size() > 8) {
+                    String oldest = sPeers.keySet().iterator().next();
+                    sPeers.remove(oldest);
+                    sPeerSeenAt.remove(oldest);
+                }
+            }
+        } catch (Throwable ignored) { }
+    }
+
+    private static java.util.List<java.net.Inet6Address> recentPeers() {
+        java.util.ArrayList<java.net.Inet6Address> out = new java.util.ArrayList<java.net.Inet6Address>();
+        long now = System.currentTimeMillis();
+        synchronized (sPeers) {
+            java.util.Iterator<java.util.Map.Entry<String, java.net.Inet6Address>> it =
+                    sPeers.entrySet().iterator();
+            while (it.hasNext()) {
+                java.util.Map.Entry<String, java.net.Inet6Address> e = it.next();
+                Long t = sPeerSeenAt.get(e.getKey());
+                if (t == null || now - t.longValue() > 900000L) {
+                    it.remove();
+                    sPeerSeenAt.remove(e.getKey());
+                    continue;
+                }
+                out.add(e.getValue());
+            }
+        }
+        return out;
+    }
+
+    private static int recentPeerCount() {
+        return recentPeers().size();
     }
 
     private static void startMdnsProbe() {
@@ -1222,8 +1296,8 @@ public final class Hook implements IXposedHookLoadPackage {
             Log.i(TAG, "mDNS probe ready on xos0 " + local);
 
             long start = System.currentTimeMillis();
-            long nextq = 0, fanoutWinStart = -1000;
-            int queries = 0, rx = 0, fanout = 0, fanoutWin = 0, logged = 0;
+            long nextMc = 0, nextUnicast = 0, fanoutWinStart = -1000;
+            int queries = 0, mcCount = 0, rx = 0, fanout = 0, fanoutWin = 0, logged = 0;
             java.nio.ByteBuffer rbuf = java.nio.ByteBuffer.allocate(4096);
             java.net.InetSocketAddress dst = new java.net.InetSocketAddress(group, 5353);
             java.util.LinkedHashMap<Long, Long> seen = new java.util.LinkedHashMap<Long, Long>() {
@@ -1236,30 +1310,44 @@ public final class Hook implements IXposedHookLoadPackage {
                 if (sMdnsBurst) {
                     sMdnsBurst = false;
                     start = System.currentTimeMillis();
-                    nextq = 0;
+                    nextMc = 0;
+                    nextUnicast = 0;
                 }
                 long now = System.currentTimeMillis();
-                if (now >= nextq) {
-                    boolean qu = (queries++ & 1) == 0;
+                long elapsed = now - start;
+                // 单播 QU：对最近在 xos0 上出现过的 Apple 设备逐个问，速度快且不制造组播风暴。
+                if (now >= nextUnicast) {
+                    java.util.List<java.net.Inet6Address> peers = recentPeers();
+                    if (!peers.isEmpty()) {
+                        byte[] quq = buildPtrQuery(true);
+                        int sent = 0;
+                        for (java.net.Inet6Address peer : peers) {
+                            if (sent >= 6) break;
+                            try {
+                                java.net.Inet6Address scoped = java.net.Inet6Address.getByAddress(
+                                        null, peer.getAddress(), nif.getIndex());
+                                ch.send(java.nio.ByteBuffer.wrap(quq),
+                                        new java.net.InetSocketAddress(scoped, 5353));
+                                sent++;
+                                if (queries <= 6 && sent == 1) {
+                                    Log.i(TAG, "mDNS unicast QU -> " + peer
+                                            + " (peers=" + peers.size() + ")");
+                                }
+                            } catch (Throwable e) { }
+                        }
+                        queries++;
+                    }
+                    nextUnicast = now + (elapsed < 3000 ? 40 : (elapsed < 10000 ? 80 : (elapsed < 30000 ? 160 : 320)));
+                }
+                // 组播查询降频：mDNS 规范不建议高频重复问同一问题，iPhone 可能限流；
+                // 前 1.5 秒 80ms 一次，之后 200/400/800ms；组播 QU 与 QM 交替。
+                if (now >= nextMc) {
+                    boolean qu = (mcCount++ & 1) == 0;
                     byte[] q = buildPtrQuery(qu);
                     try { ch.send(java.nio.ByteBuffer.wrap(q), dst); } catch (Throwable e) { }
-                    java.net.Inet6Address peer = sLastMdnsPeer;
-                    if (peer != null) {
-                        try {
-                            java.net.Inet6Address scoped = java.net.Inet6Address.getByAddress(
-                                    null, peer.getAddress(), nif.getIndex());
-                            // 缓存到 iPhone 地址后，每次节拍都发 QU 单播，不等组播查询；
-                            // 这是把“小米搜 iPhone”延迟压到最低的关键路径。
-                            byte[] quq = qu ? q : buildPtrQuery(true);
-                            ch.send(java.nio.ByteBuffer.wrap(quq),
-                                    new java.net.InetSocketAddress(scoped, 5353));
-                            if (queries <= 6) Log.i(TAG, "mDNS unicast QU -> " + peer);
-                        } catch (Throwable e) { }
-                    }
-                    long elapsed = now - start;
-                    // 开关打开期间全力发现：前 2 秒 25 次/秒，之后逐步放缓但保持高频，
-                    // 不再因为蓝牙耳机降速（关闭开关后 MiShare 停止广播，没有后台消耗）。
-                    nextq = now + (elapsed < 3000 ? 30 : (elapsed < 10000 ? 60 : (elapsed < 30000 ? 100 : 180)));
+                    queries++;
+                    if (mcCount <= 4) Log.i(TAG, "mDNS multicast " + (qu ? "QU" : "QM") + " #" + mcCount);
+                    nextMc = now + (elapsed < 1500 ? 80 : (elapsed < 5000 ? 200 : (elapsed < 15000 ? 400 : 800)));
                 }
                 rbuf.clear();
                 java.net.SocketAddress from = ch.receive(rbuf);
@@ -1288,6 +1376,7 @@ public final class Hook implements IXposedHookLoadPackage {
                 }
                 if (src6 != null && src6.isLinkLocalAddress()) {
                     sLastMdnsPeer = src6;
+                    recordPeer(src6);
                     cachePeer(ctx, src6);
                 }
                 if (!isResp) continue;   // iPhone 的查询包：只记地址，不扇出

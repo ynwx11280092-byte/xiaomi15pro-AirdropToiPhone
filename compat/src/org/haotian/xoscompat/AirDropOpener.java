@@ -190,6 +190,17 @@ final class AirDropOpener {
         return "";
     }
 
+    /** 兜底启动后，如果发送页没有出现就再隐藏 MiShare 入口；页面已打开则交给 Hook 收尾。 */
+    static void cleanupShareEntryIfNoPageViaRoot() {
+        String cmd = "if dumpsys activity activities 2>/dev/null | grep -q 'AirDropShareDialogActivity';"
+                + " then echo PAGE_OPEN; exit 0; fi;"
+                + " pm disable --user 0 com.miui.mishare.connectivity/"
+                + "com.xiaomi.sharop.AirDropShareTrampolineActivity >/dev/null 2>&1;"
+                + " echo ENTRY_HIDDEN";
+        String out = runRootResult(cmd);
+        Log.i("HaotianBle", "cleanupShareEntryIfNoPage=" + out.replace('\n', ' '));
+    }
+
     /** root 命令：优先 CTA 门控页（官方授权流程），失败再直开设置页。 */
     static void openViaRoot() {
         String cmd = "if dumpsys activity activities 2>/dev/null | grep -qE '(topResumedActivity|ResumedActivity).*(AirDropCtaGateActivity|MiShareAirDropSettingActivity)';"

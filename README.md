@@ -19,7 +19,7 @@
 ## 安装
 
 1. 打开 Wi-Fi，确认没有正在运行的 AirDrop 会话。
-2. 在 KernelSU/SukiSU 里刷入 `release/Xiaomi-iPhone_Airdrop-2.0.5-combined.zip`。
+2. 在 KernelSU/SukiSU 里刷入 `release/Xiaomi-iPhone_Airdrop-2.0.6-combined.zip`。
 3. 打开 LSPosed，启用「与iPhone隔空投送」，作用域勾选小米互传和系统分享。
 4. 重启手机。
 5. 安装后先跑一次检查：
@@ -37,6 +37,15 @@ su -c 'sh /data/adb/modules/haotian_airdrop/verify.sh'
 - 再短按一次关闭；等待被搜索时 60 秒没有真实文件传输自动关闭；主动投送时不自动关闭，直到手动关闭磁贴。
 - 分享面板选「与 Apple 设备互传」：直接进入 MiShare 发送页，不再弹投送/接收选择通知。
 - 传输过程通知由 MiShare 自己显示；本模块不再额外弹选择通知。
+
+## 2.0.6 搜索优化与概率闪退
+
+先判断：**搜索不稳定主要是 mDNS 路径**。发送模式下 MiShare 只开了 `AirDropBleAdvertiser`（广播，不做 BLE 扫描）、`RawMdnsBrowser` 和我们的 mDNS 探测；所有抓到的日志都是 `fanout=0`、`clearDiscoveredPeers: cleared 0`，没有外部 Apple mDNS 包，只有历史缓存 `34ec`。所以优化集中在 mDNS：
+
+- 组播查询降频：前 1.5 秒 80ms，之后 200/400/800ms，避免高频重复查询被 iPhone 限流。
+- 对最近在 xos0 出现过的对端（最多 6 个）逐个发 QU 单播；对端来自 iPhone 查询包和应答，15 分钟过期，并持久化多对端缓存。
+- 继续使用 TTL/HOPS=255；增加外部 rx 诊断日志（只记录非本机包）。
+- 概率闪退：拦截 MiShare 的 DisableManager 在发送页期间禁用入口（只允许我们自己的收尾禁用），发送页打开期间不再被关；入口启动改为 100ms 重试，降低冷启动竞态；file:// 分享走 root 兜底，避免 FileUriExposedException。
 
 ## 2.0.5 分享入口状态收尾
 
@@ -118,7 +127,7 @@ su -c 'sh /data/adb/modules/haotian_airdrop/verify.sh'
 
 ## 文件
 
-- 组合包：`release/Xiaomi-iPhone_Airdrop-2.0.5-combined.zip`
+- 组合包：`release/Xiaomi-iPhone_Airdrop-2.0.6-combined.zip`
 - 单独 APK：`release/Haotian-XOS-Compat.apk`
 - 校验：`release/SHA256SUMS`
 - 完整更新记录：`CHANGELOG.md`
