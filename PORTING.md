@@ -83,7 +83,7 @@
 | `compat/` LSPosed 模块 | 逻辑与机型无关（Wi-Fi 状态伪装 + Live Photo 合成 + 相册跳转）；已重建并加固 |
 | `runtime/` 会话脚本 | 逻辑与机型无关，已参数化 + 加固 |
 | `module/` KernelSU 脚本 | 已参数化、增加设备校准、OTA 保护、超时与回滚 |
-| `owly-xosd` / `wonder-init` / `xos-bridge.zip` | 用户态 aarch64 程序，与内核版本无关；从上游 release 自取（`tools/fetch-upstream.*`） |
+| `owly-xosd` / `wonder-init` / `xos-bridge.zip` | userspace aarch64 程序，与内核版本无关；从上游 release 自取（`tools/fetch-upstream.*`） |
 | `firmware/get_amss20.py` | 三星 S26U 固件下载脚本，同芯片族可直接用 |
 | `driver/wonder/`、`driver/bridge/` | wonder 是独立 mac80211 驱动；bridge 是独立 broker，均只依赖内核标准 API（bridge/mhi 已改名 `xos_*`） |
 | `driver/patches/0002–0007` | 策略/调优/生命周期补丁，移植到 6.6 树时参考价值大 |
@@ -243,7 +243,7 @@ haotian 的 `mhi.ko`（sha256 `6ddee09c…`）自带 `.BTF`（`CONFIG_DEBUG_INFO
 
 
 
-## 8. 用户态适配（本仓库已完成）
+## 8. userspace 适配（本仓库已完成）
 
 | 文件 | 改动 |
 |---|---|

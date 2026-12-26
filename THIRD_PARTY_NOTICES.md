@@ -37,7 +37,7 @@
 
 ## 不随本仓库分发的闭源组件
 
-三星 S26 Ultra WLAN 固件 `amss20.bin`、小米 ROM、原厂驱动与小米互传 APK 都不包含在本仓库或发布的安装包里。固件需用户自备，见 `firmware/README.md`。
+三星 S26 Ultra WLAN 固件 `amss20.bin`、小米 ROM、原厂驱动与小米互传 APK 都不包含在本仓库或发布的安装包里。固件需机主自备，见 `firmware/README.md`。
 
 ## houji-airdrop 衍生部分
 

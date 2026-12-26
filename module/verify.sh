@@ -91,7 +91,7 @@ read_uid() {
   printf '%s' "$u"
 }
 UID_MISHARE=$(read_uid)
-[ -n "$UID_MISHARE" ] && ok "小米互传 uid 解析: $UID_MISHARE" || bad "小米互传 uid 解析为空（双开/多用户格式可能未匹配）"
+[ -n "$UID_MISHARE" ] && ok "小米互传 uid 解析: $UID_MISHARE" || bad "小米互传 uid 解析为空（双开/多账号格式可能未匹配）"
 SUP=$(pid_from "$NATIVE_DIR/supervisor.pid" "bridge-supervisor" || true)
 BR=$(pid_from "$NATIVE_DIR/bridge.pid" "XosBridge" || true)
 [ -n "$SUP" ] && ok "supervisor 存活: pid $SUP" || warn "supervisor 未运行（重启后/未解锁时可能尚未启动）"

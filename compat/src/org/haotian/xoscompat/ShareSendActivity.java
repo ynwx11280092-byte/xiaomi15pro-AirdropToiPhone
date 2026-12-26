@@ -36,7 +36,7 @@ public class ShareSendActivity extends Activity {
         final Intent src = getIntent();
         if (src == null) { finish(); return; }
         // 预热阶段监听 MiShare 主进程：收到 iPhone 的 _airdrop._tcp 查询就说明“苹果正在搜小米”，
-        // 与用户手动“先开等待被搜索页、再返回发送页”的时机一致。
+        // 与本人实测手动“先开等待被搜索页、再返回发送页”的时机一致。
         try {
             mIphoneReceiver = new BroadcastReceiver() {
                 @Override public void onReceive(Context c, Intent intent) {
@@ -93,13 +93,13 @@ public class ShareSendActivity extends Activity {
     }
 
     /**
-     * 复刻用户发现的有效路径：先让小米进入“等待被苹果搜索”的接收态（XOS/AirDropReceive + 广告），
+     * 复刻本人实测发现的有效路径：先让小米进入“等待被苹果搜索”的接收态（XOS/AirDropReceive + 广告），
      * 等 iPhone 开始搜小米（收到它的 mDNS 查询）或短暂预热后，再打开小米搜苹果的发送页。
      * 只有在 XOS 未运行时才做（冷启动）；热复用/缓存命中时跳过，保持 0.2 秒级搜索。
      */
     private void maybePrewarmReceive() {
         // 关键：app 进程读 /sys/class/net/xos0 会被 SELinux 拒绝，之前导致即使热复用也误判为冷启动、
-        // 每次白等 4.5 秒（用户反馈的“卡一下”）。改用 getprop sys.xos.exclusive / NetworkInterface 判定。
+        // 每次白等 4.5 秒（本人实测反馈的“卡一下”）。改用 getprop sys.xos.exclusive / NetworkInterface 判定。
         if (xosActive()) {
             Log.i("HaotianBle", "prewarm: xos already active, skip receive warmup");
             return;

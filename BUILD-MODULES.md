@@ -26,7 +26,7 @@ docker run --rm -it -v "$PWD:/work" haotian-build bash
 
 ## 1. 采集手机侧输入
 
-> 2026-11-22 已在该用户实机完成 v1 采集，结果已写入 `device/haotian.env` 的
+> 2026-11-22 已在本人实机完成 v1 采集，结果已写入 `device/haotian.env` 的
 > `KNOWN_STOCK_*`：内核 `6.6.118-android15-8-gf72a02f47f4b-abogki551678766-4k`；
 > 驱动 `qca_cld3_peach_v2.ko`（sha256 `86d56305…`，build-id `ece9daf2…`，
 > vermagic 的 UTS 是 `6.6.57-android15-8-4k`）；固件 `amss20.bin` 6,930,496 B

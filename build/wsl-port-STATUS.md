@@ -23,7 +23,7 @@
 
 ## v1.0.5 说明
 
-- 用户态发现：MiShare 进程内 mDNS 探测 + 缓存 iPhone 源地址 + QU 单播查询 + 单播响应组播扇出；
+- userspace 发现：MiShare 进程内 mDNS 探测 + 缓存 iPhone 源地址 + QU 单播查询 + 单播响应组播扇出；
 - 实测「关开 iPhone 隔空投送」后设备显示稳定；
 - iPhone 端 AirDrop 需为「所有人（10 分钟）」。
 

@@ -323,7 +323,7 @@ restore() {
   mv "$NATIVE/saved.env" "$STATE/last-restored.env"
   setstate STOCK_RESTORED
   # 先把 STOCK_RESTORED 返回给调用方；Wi-Fi 关联由系统自动完成，idle 模块
-  # 在后台加载（若用户马上重新打开 AirDrop，enter 会终止这次后台加载）。
+  # 在后台加载（若马上重新打开 AirDrop，enter 会终止这次后台加载）。
   (
     i=0
     while test "$i" -lt 10; do

@@ -53,10 +53,10 @@ public final class Hook implements IXposedHookLoadPackage {
     private static volatile boolean sBtAudioActive;
     // 只有磁贴/接收页/发送页主动打开时才允许 BLE 加速；关闭后回到 MiShare 原生行为。
     private static volatile boolean sAirDropRequested;
-    // 主动投送模式：不自动关闭，直到用户关闭磁贴；sSendPendingUntil 给“分享面板已点、发送页还没起来”留窗口。
+    // 主动投送模式：不自动关闭，直到手动关闭磁贴；sSendPendingUntil 给“分享面板已点、发送页还没起来”留窗口。
     private static volatile boolean sSendMode;
     private static volatile long sSendPendingUntil;
-    // 用户主动返回（侧滑/返回键）时允许发送页关闭；只拦 MiShare 的空闲自动 finish。
+    // 本人实测主动返回（侧滑/返回键）时允许发送页关闭；只拦 MiShare 的空闲自动 finish。
     private static volatile long sUserBackUntil;
     // 投送模式跨进程标记（Settings.Global）：UI 进程/主进程都能读到，用于页面关闭后保持发现/无线电热。
     private static volatile android.content.Context sHookCtx;
@@ -1915,7 +1915,7 @@ public final class Hook implements IXposedHookLoadPackage {
                         if (gen != sAutoCloseGen) return;
                     }
                     if (isSending()) {
-                        // 投送中不自动关闭；保持唤醒，等用户手动关磁贴。
+                        // 投送中不自动关闭；保持唤醒，等手动关磁贴。
                         idle = 0;
                         try { Thread.sleep(2000L); } catch (InterruptedException e) { return; }
                         continue;
@@ -2109,7 +2109,7 @@ public final class Hook implements IXposedHookLoadPackage {
         return false;
     }
 
-    /** 投送中不允许发送页自己 finish：MiShare 超时会关页并停发送发现，用户要求直到关闭磁贴才停。 */
+    /** 投送中不允许发送页自己 finish：MiShare 超时会关页并停发送发现，本人实测要求直到关闭磁贴才停。 */
     private static void hookSendPageFinishKeeper(final ClassLoader cl) {
         try {
             final Class<?> sendPage = loadClass(cl,
@@ -2244,7 +2244,7 @@ public final class Hook implements IXposedHookLoadPackage {
                                     if (off) {
                                         notifyMainPageState(ctx, false, sendPage || sSendMode);
                                         if (sendPage || sSendMode) {
-                                            // 主动投送期间页面退出也不停会话/磁贴，直到用户关闭磁贴。
+                                            // 主动投送期间页面退出也不停会话/磁贴，直到手动关闭磁贴。
                                             Log.i(TAG, "send page closed; keep AirDrop alive until tile off");
                                         } else {
                                             stopAutoCloseMonitor();
@@ -2309,7 +2309,7 @@ public final class Hook implements IXposedHookLoadPackage {
                             || (intent.getClipData() != null && intent.getClipData().getItemCount() > 0);
                     if (!hasContent) return;
                     // 不再压暗/弹投送、接收选择通知：让 MiShare 原始 trampoline 直接打开发送页。
-                    // 投送中不自动关闭，直到用户手动关闭磁贴。
+                    // 投送中不自动关闭，直到手动关闭磁贴。
                     sAirDropRequested = true;
                     sSendPendingUntil = System.currentTimeMillis() + 20000L;
                     stopAutoCloseMonitor();

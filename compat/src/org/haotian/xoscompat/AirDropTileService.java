@@ -42,7 +42,7 @@ public class AirDropTileService extends TileService {
         @Override public void run() {
             if (!isActive()) return;
             if (isSendMode()) {
-                // 主动投送中：不因会话暂时空闲/页面退出而熄灭磁贴，直到用户手动关闭。
+                // 主动投送中：不因会话暂时空闲/页面退出而熄灭磁贴，直到手动关闭。
                 watchdogMisses = 0;
             } else if (sessionAlive()) {
                 watchdogMisses = 0;

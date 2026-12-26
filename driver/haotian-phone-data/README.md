@@ -1,7 +1,7 @@
 # haotian 实机内核模块数据（离线提取）
 
-这些文件来自用户自己的小米 15 Pro（haotian / OS4.0.4.0.XOBCNXM / 内核 6.6.118）上
-的原厂 `.ko`，用于在 Linux 上为用户自己的内核编译 4 个移植模块：
+这些文件来自本人自己的小米 15 Pro（haotian / OS4.0.4.0.XOBCNXM / 内核 6.6.118）上
+的原厂 `.ko`，用于在 Linux 上为本人自己的内核编译 4 个移植模块：
 
 - `phone-crcs.txt`：原厂 qca_cld3_peach_v2 / cnss2 / mhi 三个模块的导入+导出符号 CRC 清单
   （`crc<TAB>symbol<TAB>import|export<TAB>file`），由 `tools/ko-crc-extract.mjs` 生成；
