@@ -11,8 +11,10 @@ import android.util.Log;
 /**
  * 分享面板唯一入口「与iPhone设备互传」。
  *
- * MiShare 自带 trampoline 保持禁用；这里临时 root 启用它把完整分享 Intent 交给发送页，
- * 发送页销毁后 Hook 再禁用。启动失败（例如 file:// 不能经 app 转发）走 root 兜底。
+ * MiShare 自带 trampoline 保持启用（重复项由 IntentResolver 过滤隐藏），这里直接把它
+ * 作为发送页入口启动，不切换组件状态——之前 root pm enable 会触发系统杀 MiShare
+ * 进程，冷启动时偶发丢 discovery 回调、页面被关、搜索 10 秒以上才启动。
+ * 启动失败（例如 file:// 不能经 app 转发）才走 root 兜底。
  */
 public class ShareSendActivity extends Activity {
     private static final String MISHARE_PKG = "com.miui.mishare.connectivity";
@@ -26,60 +28,37 @@ public class ShareSendActivity extends Activity {
         new Thread(new Runnable() {
             @Override public void run() {
                 grantAll(src);
-                try {
-                    AirDropOpener.enableShareEntryViaRoot();
-                    Thread.sleep(80L);
-                } catch (Throwable ignored) { }
                 if (hasFileUri(src)) {
-                    // file:// URI 不能通过 app 的 startActivity 外发（FileUriExposedException）；
-                    // 交给 root 兜底启动 MiShare 发送页，再用 Hook 收尾隐藏入口。
                     Log.i("HaotianBle", "ShareSendActivity file URI -> root fallback");
                     AirDropOpener.openSend(ShareSendActivity.this, src);
-                    sleep(5000L);
-                    AirDropOpener.cleanupShareEntryIfNoPageViaRoot();
+                    sleep(2600L);
                     runOnUiThread(new Runnable() {
                         @Override public void run() { finish(); }
                     });
                     return;
                 }
-                try {
-                    final Intent fwd = new Intent(src);
-                    fwd.setComponent(new ComponentName(MISHARE_PKG, TRAMPOLINE));
-                    fwd.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                    runOnUiThread(new Runnable() {
-                        int tries = 0;
-                        @Override public void run() {
-                            try {
-                                startActivity(fwd);
-                                finish();
-                            } catch (Throwable t) {
-                                if (tries++ < 8 && !(t instanceof android.os.FileUriExposedException)) {
-                                    Log.i("HaotianBle", "ShareSendActivity start retry " + tries);
-                                    new android.os.Handler(android.os.Looper.getMainLooper())
-                                            .postDelayed(this, 100L);
-                                    return;
-                                }
-                                Log.w("HaotianBle", "ShareSendActivity start failed: " + t);
-                                AirDropOpener.openSend(ShareSendActivity.this, src);
-                                new Thread(new Runnable() {
-                                    @Override public void run() {
-                                        sleep(5000L);
-                                        AirDropOpener.cleanupShareEntryIfNoPageViaRoot();
-                                    }
-                                }, "HaotianShareCleanup").start();
-                                finish();
+                final Intent fwd = new Intent(src);
+                fwd.setComponent(new ComponentName(MISHARE_PKG, TRAMPOLINE));
+                fwd.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                runOnUiThread(new Runnable() {
+                    int tries = 0;
+                    @Override public void run() {
+                        try {
+                            startActivity(fwd);
+                            finish();
+                        } catch (Throwable t) {
+                            if (tries++ < 8 && !(t instanceof android.os.FileUriExposedException)) {
+                                Log.i("HaotianBle", "ShareSendActivity start retry " + tries);
+                                new android.os.Handler(android.os.Looper.getMainLooper())
+                                        .postDelayed(this, 100L);
+                                return;
                             }
-                        }
-                    });
-                } catch (Throwable t) {
-                    Log.w("HaotianBle", "ShareSendActivity forward failed: " + t);
-                    runOnUiThread(new Runnable() {
-                        @Override public void run() {
+                            Log.w("HaotianBle", "ShareSendActivity start failed: " + t);
                             AirDropOpener.openSend(ShareSendActivity.this, src);
                             finish();
                         }
-                    });
-                }
+                    }
+                });
             }
         }, "HaotianShareSend").start();
     }

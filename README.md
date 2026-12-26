@@ -19,7 +19,7 @@
 ## 安装
 
 1. 打开 Wi-Fi，确认没有正在运行的 AirDrop 会话。
-2. 在 KernelSU/SukiSU 里刷入 `release/Xiaomi-iPhone_Airdrop-2.0.6-combined.zip`。
+2. 在 KernelSU/SukiSU 里刷入 `release/Xiaomi-iPhone_Airdrop-2.1.0-combined.zip`。
 3. 打开 LSPosed，启用「与iPhone隔空投送」，作用域勾选小米互传和系统分享。
 4. 重启手机。
 5. 安装后先跑一次检查：
@@ -37,6 +37,20 @@ su -c 'sh /data/adb/modules/haotian_airdrop/verify.sh'
 - 再短按一次关闭；等待被搜索时 60 秒没有真实文件传输自动关闭；主动投送时不自动关闭，直到手动关闭磁贴。
 - 分享面板选「与 Apple 设备互传」：直接进入 MiShare 发送页，不再弹投送/接收选择通知。
 - 传输过程通知由 MiShare 自己显示；本模块不再额外弹选择通知。
+
+## 2.1.0 实测定位后的优化（关键）
+
+真实复现日志（22:12:11–22:13:10）定位到三个问题：
+
+1. **每次点击入口的 root `pm enable` 会让系统杀掉 MiShare 进程**（日志明确 `Killing ... change com.miui.mishare.connectivity`）。第一次点击时 UI 进程 23110 在 0.5 秒内被 SIGTERM，discovery 回调 `onCallbackDied`；页面虽然开着，但整段 23 秒没有任何 mDNS 探测，因此第一次必失败；重新分享第二次才成功。
+2. **MiShare 9.5 秒没收到 mDNS 刷新就判 Peer quiet 并 TCP 探活，失败立即踢掉设备**。成功时 22:13:00.892 收到 iPhone 应答、00.898 Peer found、02.043 Peer discovered；但 iPhone 之后没再应答，10.461 被 evict（`silentMs=9532`、`ECONNREFUSED`），表现为“搜到了又消失”。
+3. 成功时真正慢在 **discovery 启动**：页面 22:12:50 打开，xos0/RawMdnsBrowser 到 22:13:00.4 才就绪；一旦开始查询，466ms 就收到 iPhone mDNS 应答，1.1 秒 `/Discover` 完成。
+
+2.1.0 改动：
+
+- **不再在点击时切换 trampoline 组件**：trampoline 常开，分享面板的重复入口由 IntentResolver 过滤（已验证生效，`hid MiShare AirDrop duplicate target`，截图只剩「与iPhone设备互传」）。ShareSendActivity 直接启动 trampoline，不再 root `pm enable` 杀 MiShare；冷启动/回调丢失/闪退风险随之消除。
+- 保留单一主进程 mDNS 探测、QM 组播、多对端 QU；新增 **缓存最后一次 mDNS 应答并每 1.2 秒重放（最长 30 秒）**，防止 MiShare 在 9.5 秒静默后把已发现设备踢掉。
+- 开机/更新/关磁贴改为确保 trampoline 启用（配合解析器过滤隐藏重复项）。
 
 ## 2.0.6 搜索优化与概率闪退
 
@@ -127,7 +141,7 @@ su -c 'sh /data/adb/modules/haotian_airdrop/verify.sh'
 
 ## 文件
 
-- 组合包：`release/Xiaomi-iPhone_Airdrop-2.0.6-combined.zip`
+- 组合包：`release/Xiaomi-iPhone_Airdrop-2.1.0-combined.zip`
 - 单独 APK：`release/Haotian-XOS-Compat.apk`
 - 校验：`release/SHA256SUMS`
 - 完整更新记录：`CHANGELOG.md`

@@ -2,6 +2,17 @@
 
 只记录修复过的问题和原因，不再按功能迭代展开。
 
+## v2.1.0 - 2026-12-26
+
+- 实测成功/失败两次日志对比：
+  - 失败那次：点击入口的 root `pm enable` 杀死 MiShare 旧进程；新 UI 进程 0.5 秒后又被 SIGTERM，discovery 回调 onCallbackDied；页面开了 23 秒但 0 次 mDNS 探测。
+  - 成功那次：discovery 启动后 466ms 收到 iPhone mDNS 应答，1.1 秒完成 /Discover，1.6 秒 Peer discovered；随后因 9.5 秒无 mDNS 刷新被 MiShare 判离线并踢掉。
+- 改用「trampoline 常开 + IntentResolver 过滤重复项」：点击入口不再切换组件、不再杀 MiShare，避免冷启动回调丢失与闪退。
+- mDNS：缓存最后一次应答并每 1.2 秒重放（最多 30 秒），阻止 9.5 秒静默导致的 Peer eviction。
+- 开机/更新/关磁贴改为确保 trampoline 启用；解析器负责把 MiShare 自带入口从分享面板隐藏，只保留「与iPhone设备互传」。
+
+只记录修复过的问题和原因，不再按功能迭代展开。
+
 ## v2.0.6 - 2026-12-26
 
 - 搜索判定：发送模式没有 BLE 扫描，Apple 发现依赖 mDNS；日志 `fanout=0`、无外部 rx 包，确认优化重点在 mDNS。

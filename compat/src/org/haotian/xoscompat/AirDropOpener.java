@@ -49,12 +49,39 @@ final class AirDropOpener {
         }).start();
     }
 
+    /** 轻量冷启动 MiShare 主进程（普通 start-service，不启用接收/FGS），让 Hook 注册 OPEN_AIRDROP 接收器。 */
+    static void startServerViaRoot() {
+        String cmd = "am start-service --user 0 -a com.xiaomi.sharop.START_SHAROP_SERVER"
+                + " -n com.miui.mishare.connectivity/.MiShareService >/dev/null 2>&1;"
+                + " echo SERVER_START_OK";
+        String out = runRootResult(cmd);
+        Log.i("HaotianBle", "startServerViaRoot=" + out.replace('\n', ' '));
+    }
+
+    /** 冷启动 MiShare 主进程：用 AirDrop 接收前台服务把进程/Hook/无线电先拉起来，不切换组件、不会杀现有进程。 */
+    static void startReceiveForegroundViaRoot() {
+        String cmd = "am start-foreground-service --user 0"
+                + " -a com.miui.mishare.action.AIRDROP_FORCE_START_RECEIVE"
+                + " -n com.miui.mishare.connectivity/.MiShareService >/dev/null 2>&1;"
+                + " echo RECEIVE_FGS_OK";
+        String out = runRootResult(cmd);
+        Log.i("HaotianBle", "startReceiveForegroundViaRoot=" + out.replace('\n', ' '));
+    }
+
+    /** 兜底失败时停掉预启动的接收会话，避免留下后台接收/Wi-Fi 独占。 */
+    static void stopReceiveViaRoot() {
+        String cmd = "am startservice -a com.miui.mishare.action.AIRDROP_FORCE_STOP_RECEIVE"
+                + " -n com.miui.mishare.connectivity/.MiShareService >/dev/null 2>&1;"
+                + " am startservice -a com.xiaomi.sharop.STOP_SESSION"
+                + " -n com.miui.mishare.connectivity/com.xiaomi.sharop.service.AirDropService"
+                + " >/dev/null 2>&1; echo RECEIVE_STOP_OK";
+        runRootResult(cmd);
+    }
+
     /** 临时启用 MiShare trampoline，让分享入口把完整 Intent 交给发送页；打开后 Hook 会再禁用。 */
     static boolean enableShareEntryViaRoot() {
-        String cmd = "settings put global haotian_share_launch $(date +%s) >/dev/null 2>&1;"
-                + " pm enable --user 0 com.miui.mishare.connectivity/"
-                + "com.xiaomi.sharop.AirDropShareTrampolineActivity >/dev/null 2>&1;"
-                + " echo SHARE_ENTRY_OK";
+        String cmd = "pm enable --user 0 com.miui.mishare.connectivity/"
+                + "com.xiaomi.sharop.AirDropShareTrampolineActivity; echo SHARE_ENTRY_OK";
         String out = runRootResult(cmd);
         boolean ok = out.contains("SHARE_ENTRY_OK");
         Log.i("HaotianBle", "enableShareEntryViaRoot ok=" + ok);

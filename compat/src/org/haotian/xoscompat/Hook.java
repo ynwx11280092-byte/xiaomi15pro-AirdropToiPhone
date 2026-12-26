@@ -68,7 +68,6 @@ public final class Hook implements IXposedHookLoadPackage {
             new java.util.LinkedHashMap<String, java.net.Inet6Address>();
     private static final java.util.LinkedHashMap<String, Long> sPeerSeenAt =
             new java.util.LinkedHashMap<String, Long>();
-    private static volatile boolean sAllowShareEntryDisable;
     private static final String MISHARE_PKG = "com.miui.mishare.connectivity";
     private static final String RESOLVER_PKG = "com.android.intentresolver";
     private static final String AIRDROP_TRAMPOLINE =
@@ -806,38 +805,17 @@ public final class Hook implements IXposedHookLoadPackage {
             "com.xiaomi.sharop.AirDropShareTrampolineActivity";
     private static final AtomicBoolean SHARE_ENTRY_GUARD = new AtomicBoolean(false);
 
-    private static void ensureShareEntryDisabled(android.content.Context ctx) {
+    private static void ensureShareEntryEnabled(android.content.Context ctx) {
         if (ctx == null) return;
-        sAllowShareEntryDisable = true;
         try {
             android.content.ComponentName cn = new android.content.ComponentName(
                     MISHARE_PKG, TRAMPOLINE_CLASS);
             ctx.getPackageManager().setComponentEnabledSetting(cn,
-                    android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                    android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
                     android.content.pm.PackageManager.DONT_KILL_APP);
         } catch (Throwable t) {
-            warnThrottled("shareentry:disable", "disable duplicate MiShare entry failed (ignored)", t);
-        } finally {
-            sAllowShareEntryDisable = false;
+            warnThrottled("shareentry:enable", "keep MiShare trampoline enabled failed (ignored)", t);
         }
-    }
-
-    /** 没有正在发起的分享时，隐藏 MiShare 自带的重复入口；分享瞬间由 ShareSendActivity 写时间戳放行。 */
-    private static void maybeHideShareEntry(android.content.Context ctx) {
-        try {
-            if (ctx == null) return;
-            long ts = 0L;
-            try {
-                ts = android.provider.Settings.Global.getLong(ctx.getContentResolver(),
-                        "haotian_share_launch", 0L);
-            } catch (Throwable ignored) { }
-            long now = System.currentTimeMillis() / 1000L;
-            if (now - ts > 20L) {
-                ensureShareEntryDisabled(ctx);
-            } else {
-                infoThrottled("shareentry:keep", "share launch in progress, keep trampoline enabled");
-            }
-        } catch (Throwable ignored) { }
     }
 
     private static void hookKeepShareEntry(final ClassLoader cl) {
@@ -860,23 +838,15 @@ public final class Hook implements IXposedHookLoadPackage {
                                     || !TRAMPOLINE_CLASS.equals(cn.getClassName())) return;
                             int state = param.args[1] instanceof Integer
                                     ? (Integer) param.args[1] : 0;
-                            if (state == android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-                                    || state == android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DEFAULT) {
-                                // MiShare 会把自己的「与Apple设备互传」入口重新启用；
-                                // 我们只保留自己的「与iPhone设备互传」入口，所以拦住启用。
-                                param.setResult(null);
-                                infoThrottled("shareentry:blocked",
-                                        "blocked enable of MiShare share entry (state=" + state + ")");
-                            } else if (state == android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                            if (state == android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED
                                     || state == android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER
                                     || state == android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED) {
-                                if (!sAllowShareEntryDisable) {
-                                    // MiShare 自己的 DisableManager 会在发送页打开时把入口禁用，
-                                    // 页面看到入口不可用就会立刻关掉（概率闪退）。只允许我们自己的收尾禁用。
-                                    param.setResult(null);
-                                    infoThrottled("shareentry:blocked",
-                                            "blocked MiShare disable of share entry (state=" + state + ")");
-                                }
+                                // trampoline 常开（分享面板里的重复项由 IntentResolver 过滤隐藏）。
+                                // 拦掉 MiShare DisableManager 的禁用：既避免页面被关，也避免下次点入口时
+                                // 为了重新启用组件触发系统杀 MiShare 进程。
+                                param.setResult(null);
+                                infoThrottled("shareentry:blocked",
+                                        "blocked disable of MiShare share entry (state=" + state + ")");
                             }
                         } catch (Throwable ignored) { }
                     }
@@ -887,9 +857,9 @@ public final class Hook implements IXposedHookLoadPackage {
         }
         try {
             android.content.Context ctx = currentApplication();
-            if (ctx != null) maybeHideShareEntry(ctx);
+            if (ctx != null) ensureShareEntryEnabled(ctx);
         } catch (Throwable ignored) { }
-        Log.i(TAG, "Loaded in MIShare: MiShare duplicate entry guard");
+        Log.i(TAG, "Loaded in MIShare: share entry enabled (resolver hides duplicate)");
     }
 
     // ---- BLE 低延迟扫描/广播 -------------------------------------------------
@@ -1161,8 +1131,30 @@ public final class Hook implements IXposedHookLoadPackage {
         return recentPeers().size();
     }
 
+    private static boolean isMainMiShareProcess() {
+        try {
+            java.io.FileInputStream in = new java.io.FileInputStream("/proc/self/cmdline");
+            byte[] b = new byte[128];
+            int n = in.read(b);
+            in.close();
+            if (n <= 0) return false;
+            int end = 0;
+            while (end < n && b[end] != 0) end++;
+            String name = new String(b, 0, end, "UTF-8");
+            return MISHARE_PKG.equals(name);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     private static void startMdnsProbe() {
         if (sMdnsProbeStarted) return;
+        // 之前 UI 进程和主进程各起了一个探测，两个 socket 同时抢 5353，
+        // 单播应答落到谁、是否扇出都不稳定；只允许主进程跑探测。
+        if (!isMainMiShareProcess()) {
+            Log.i(TAG, "mDNS probe skipped in secondary MiShare process");
+            return;
+        }
         sMdnsProbeStarted = true;
         Thread t = new Thread(new Runnable() {
             @Override
@@ -1238,7 +1230,7 @@ public final class Hook implements IXposedHookLoadPackage {
             return;
         }
         acquireDiscoveryWakeLock(ctx);
-        maybeHideShareEntry(ctx);
+        ensureShareEntryEnabled(ctx);
         boolean btAudio = BtAudioCompat.isAudioActive(ctx);
         if (btAudio != sBtAudioActive) {
             sBtAudioActive = btAudio;
@@ -1296,8 +1288,12 @@ public final class Hook implements IXposedHookLoadPackage {
             Log.i(TAG, "mDNS probe ready on xos0 " + local);
 
             long start = System.currentTimeMillis();
-            long nextMc = 0, nextUnicast = 0, fanoutWinStart = -1000;
-            int queries = 0, mcCount = 0, rx = 0, fanout = 0, fanoutWin = 0, logged = 0;
+            long nextMc = 0, nextUnicast = 0, fanoutWinStart = -1000, lastStat = 0;
+            int queries = 0, mcCount = 0, rx = 0, extRx = 0, extResp = 0, extQuery = 0;
+            int fanout = 0, fanoutWin = 0, logged = 0;
+            byte[] lastResp = null;
+            long lastRespAt = 0, lastRefreshAt = 0;
+            int refreshes = 0;
             java.nio.ByteBuffer rbuf = java.nio.ByteBuffer.allocate(4096);
             java.net.InetSocketAddress dst = new java.net.InetSocketAddress(group, 5353);
             java.util.LinkedHashMap<Long, Long> seen = new java.util.LinkedHashMap<Long, Long>() {
@@ -1315,6 +1311,24 @@ public final class Hook implements IXposedHookLoadPackage {
                 }
                 long now = System.currentTimeMillis();
                 long elapsed = now - start;
+                // iPhone 的 mDNS 应答往往只来一两次；MiShare RawMdnsBrowser 9.5 秒没刷新
+                // 就会判 Peer quiet 并做 TCP 探活，失败直接踢掉设备。缓存最后一次应答并
+                // 每 1.2 秒重放给组播，保持设备在列表里稳定可点。
+                if (lastResp != null) {
+                    if (now - lastRespAt > 30000L) {
+                        lastResp = null;
+                    } else if (now - lastRefreshAt >= 1200L) {
+                        try {
+                            ch.send(java.nio.ByteBuffer.wrap(lastResp), dst);
+                            lastRefreshAt = now;
+                            refreshes++;
+                            if (refreshes <= 4 || refreshes % 10 == 0) {
+                                Log.i(TAG, "mDNS refresh #" + refreshes
+                                        + " age=" + (now - lastRespAt) + "ms");
+                            }
+                        } catch (Throwable ignored) { }
+                    }
+                }
                 // 单播 QU：对最近在 xos0 上出现过的 Apple 设备逐个问，速度快且不制造组播风暴。
                 if (now >= nextUnicast) {
                     java.util.List<java.net.Inet6Address> peers = recentPeers();
@@ -1342,12 +1356,21 @@ public final class Hook implements IXposedHookLoadPackage {
                 // 组播查询降频：mDNS 规范不建议高频重复问同一问题，iPhone 可能限流；
                 // 前 1.5 秒 80ms 一次，之后 200/400/800ms；组播 QU 与 QM 交替。
                 if (now >= nextMc) {
-                    boolean qu = (mcCount++ & 1) == 0;
+                    // 组播查询一律用 QM：让 iPhone 把应答发到组播组，原生 RawMdnsBrowser
+                    // 能直接收到，不再依赖我们抢单播再转发。
+                    boolean qu = false;
+                    mcCount++;
                     byte[] q = buildPtrQuery(qu);
                     try { ch.send(java.nio.ByteBuffer.wrap(q), dst); } catch (Throwable e) { }
                     queries++;
-                    if (mcCount <= 4) Log.i(TAG, "mDNS multicast " + (qu ? "QU" : "QM") + " #" + mcCount);
+                    if (mcCount <= 4) Log.i(TAG, "mDNS multicast QM #" + mcCount);
                     nextMc = now + (elapsed < 1500 ? 80 : (elapsed < 5000 ? 200 : (elapsed < 15000 ? 400 : 800)));
+                }
+                if (now - lastStat >= 5000L) {
+                    lastStat = now;
+                    Log.i(TAG, "mDNS stats extRx=" + extRx + " extResp=" + extResp
+                            + " extQuery=" + extQuery + " peers=" + recentPeerCount()
+                            + " fanout=" + fanout);
                 }
                 rbuf.clear();
                 java.net.SocketAddress from = ch.receive(rbuf);
@@ -1370,14 +1393,17 @@ public final class Hook implements IXposedHookLoadPackage {
                 }
                 if (self) continue;
                 boolean isResp = (data[2] & 0x80) != 0;
-                if (rx <= 16) {
-                    Log.i(TAG, "mDNS rx " + (isResp ? "response" : "query")
+                extRx++;
+                if (isResp) extResp++; else extQuery++;
+                if (extRx <= 20) {
+                    Log.i(TAG, "mDNS ext " + (isResp ? "response" : "query")
                             + " from " + from + " len=" + len);
                 }
                 if (src6 != null && src6.isLinkLocalAddress()) {
                     sLastMdnsPeer = src6;
                     recordPeer(src6);
                     cachePeer(ctx, src6);
+                    if (extRx <= 20) Log.i(TAG, "mDNS peer cached " + src6);
                 }
                 if (!isResp) continue;   // iPhone 的查询包：只记地址，不扇出
                 long h = 0;
@@ -1391,13 +1417,21 @@ public final class Hook implements IXposedHookLoadPackage {
                 if (fanoutWin >= 50) continue;
                 seen.put(h, t);
                 fanoutWin++;
-                try { ch.send(java.nio.ByteBuffer.wrap(data), dst); fanout++; } catch (Throwable e) { }
+                try {
+                    ch.send(java.nio.ByteBuffer.wrap(data), dst);
+                    fanout++;
+                    lastResp = data;
+                    lastRespAt = t;
+                    lastRefreshAt = t;
+                } catch (Throwable e) { }
                 if (logged < 5) {
                     logged++;
                     Log.i(TAG, "mDNS response from " + from + " len=" + len + " fanout#" + fanout);
                 }
             }
-            Log.i(TAG, "mDNS probe done rx=" + rx + " fanout=" + fanout + " queries=" + queries);
+            Log.i(TAG, "mDNS probe done rx=" + rx + " extRx=" + extRx + " extResp=" + extResp
+                    + " extQuery=" + extQuery + " fanout=" + fanout + " refreshes=" + refreshes
+                    + " queries=" + queries + " peers=" + recentPeerCount());
         } finally {
             if (ch != null) { try { ch.close(); } catch (Throwable ignored) { } }
             if (!"1".equals(xosExclusiveValue())) releaseDiscoveryWakeLock();
@@ -1692,7 +1726,6 @@ public final class Hook implements IXposedHookLoadPackage {
                                 broadcastSendMode(ctx, true);
                             } else if (!sSendMode) {
                                 sSendPendingUntil = 0;
-                                maybeHideShareEntry(ctx);
                                 startAutoCloseMonitor(ctx);
                             }
                         } else {
@@ -1700,10 +1733,6 @@ public final class Hook implements IXposedHookLoadPackage {
                             synchronized (PAGE_LOCK) {
                                 if (sPageCount > 0) sPageCount--;
                                 gen = sPageGeneration;
-                            }
-                            if (sendPage) {
-                                // 页面已经关闭，再隐藏 MiShare 自带入口；此时禁用不会影响发送页。
-                                ensureShareEntryDisabled(ctx);
                             }
                             new android.os.Handler(android.os.Looper.getMainLooper())
                                     .postDelayed(new Runnable() {
@@ -1920,6 +1949,12 @@ public final class Hook implements IXposedHookLoadPackage {
                                         }
                                         if (sendPageAlreadyOpen) {
                                             Log.i(TAG, "share broadcast ignored: send page already open");
+                                            try {
+                                                android.content.Intent ackD = new android.content.Intent(
+                                                        "org.haotian.xoscompat.action.OPEN_AIRDROP_ACK");
+                                                ackD.setPackage("org.haotian.xoscompat");
+                                                c.sendBroadcast(ackD);
+                                            } catch (Throwable ignored) { }
                                             return;
                                         }
                                         android.content.ClipData clip =
@@ -1944,8 +1979,9 @@ public final class Hook implements IXposedHookLoadPackage {
                                             page.setClipData(clip);
                                             if (intent.getType() != null) page.setType(intent.getType());
                                             if (intent.getData() != null) page.setData(intent.getData());
+                                            String srcAction = intent.getStringExtra("com.haotian.source_action");
                                             page.putExtra("com.miui.mishare.extra.AIRDROP_SOURCE_ACTION",
-                                                    intent.getAction());
+                                                    srcAction != null ? srcAction : intent.getAction());
                                             page.putExtra("org.haotian.xoscompat.SKIP_CHOOSER", true);
                                             android.os.Bundle shareExtras = intent.getBundleExtra(
                                                     "com.miui.mishare.extra.AIRDROP_SHARE_EXTRAS");
