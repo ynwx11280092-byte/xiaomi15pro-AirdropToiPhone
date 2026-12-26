@@ -78,9 +78,18 @@ final class AirDropOpener {
         runRootResult(cmd);
     }
 
+    /** 跨进程投送模式标记：页面关闭后保持发现/无线电热，直到关闭磁贴。 */
+    static void setSendModeViaRoot(int mode) {
+        String cmd = "settings put global haotian_send_mode " + mode
+                + " >/dev/null 2>&1; echo SEND_MODE_" + mode;
+        String out = runRootResult(cmd);
+        Log.i("HaotianBle", "setSendModeViaRoot(" + mode + ")=" + out.replace('\n', ' '));
+    }
+
     /** 临时启用 MiShare trampoline，让分享入口把完整 Intent 交给发送页；打开后 Hook 会再禁用。 */
     static boolean enableShareEntryViaRoot() {
-        String cmd = "pm enable --user 0 com.miui.mishare.connectivity/"
+        String cmd = "settings put global haotian_send_mode 0 >/dev/null 2>&1;"
+                + " pm enable --user 0 com.miui.mishare.connectivity/"
                 + "com.xiaomi.sharop.AirDropShareTrampolineActivity; echo SHARE_ENTRY_OK";
         String out = runRootResult(cmd);
         boolean ok = out.contains("SHARE_ENTRY_OK");
@@ -221,7 +230,8 @@ final class AirDropOpener {
     static void cleanupShareEntryIfNoPageViaRoot() {
         String cmd = "if dumpsys activity activities 2>/dev/null | grep -q 'AirDropShareDialogActivity';"
                 + " then echo PAGE_OPEN; exit 0; fi;"
-                + " pm disable --user 0 com.miui.mishare.connectivity/"
+                + " settings put global haotian_send_mode 0 >/dev/null 2>&1;"
+                + " pm enable --user 0 com.miui.mishare.connectivity/"
                 + "com.xiaomi.sharop.AirDropShareTrampolineActivity >/dev/null 2>&1;"
                 + " echo ENTRY_HIDDEN";
         String out = runRootResult(cmd);

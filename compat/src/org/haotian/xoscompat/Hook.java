@@ -58,6 +58,10 @@ public final class Hook implements IXposedHookLoadPackage {
     private static volatile long sSendPendingUntil;
     // 用户主动返回（侧滑/返回键）时允许发送页关闭；只拦 MiShare 的空闲自动 finish。
     private static volatile long sUserBackUntil;
+    // 投送模式跨进程标记（Settings.Global）：UI 进程/主进程都能读到，用于页面关闭后保持发现/无线电热。
+    private static volatile android.content.Context sHookCtx;
+    private static volatile long sGlobalSendCheckedAt;
+    private static volatile boolean sGlobalSendValue;
     private static android.os.PowerManager.WakeLock sDiscoveryWakeLock;
     private static int sAutoCloseGen;
     private static java.lang.ref.WeakReference<android.app.Activity> sLastPage;
@@ -155,6 +159,11 @@ public final class Hook implements IXposedHookLoadPackage {
             hookKeepShareEntry(cl);
         } catch (Throwable t) {
             warnThrottled("mishare:shareentry", "share entry keeper failed (ignored)", t);
+        }
+        try {
+            hookKeepDiscoveryWarm(cl);
+        } catch (Throwable t) {
+            warnThrottled("mishare:warm", "warm discovery hook failed (ignored)", t);
         }
         // 控制中心磁贴「iPhone 隔空投送」：磁贴通过广播请求 MiShare 进程自己打开
         // AirDrop 设置页（该 Activity 未导出，外部 App/root 启动会受限）。
@@ -749,7 +758,28 @@ public final class Hook implements IXposedHookLoadPackage {
     }
 
     private static boolean isSending() {
-        return sSendMode || System.currentTimeMillis() < sSendPendingUntil;
+        if (sSendMode || System.currentTimeMillis() < sSendPendingUntil) return true;
+        return globalSendMode();
+    }
+
+    private static boolean globalSendMode() {
+        long now = System.currentTimeMillis();
+        if (now - sGlobalSendCheckedAt < 1000L) return sGlobalSendValue;
+        boolean v = false;
+        try {
+            android.content.Context ctx = sHookCtx;
+            if (ctx == null) {
+                ctx = currentApplication();
+                if (ctx != null) sHookCtx = ctx;
+            }
+            if (ctx != null) {
+                v = android.provider.Settings.Global.getInt(ctx.getContentResolver(),
+                        "haotian_send_mode", 0) == 1;
+            }
+        } catch (Throwable ignored) { }
+        sGlobalSendValue = v;
+        sGlobalSendCheckedAt = now;
+        return v;
     }
 
     private static void broadcastSendMode(android.content.Context ctx, boolean send) {
@@ -762,6 +792,15 @@ public final class Hook implements IXposedHookLoadPackage {
                     | android.content.Intent.FLAG_INCLUDE_STOPPED_PACKAGES);
             b.putExtra("send", send);
             ctx.sendBroadcast(b);
+        } catch (Throwable ignored) { }
+        // 同包广播给 MiShare 主进程：页面关闭后保持发现/无线电热需要主进程也知道 send mode。
+        try {
+            android.content.Intent m = new android.content.Intent(
+                    "org.haotian.xoscompat.action.SEND_MODE_STATE");
+            m.setPackage(MISHARE_PKG);
+            m.addFlags(android.content.Intent.FLAG_RECEIVER_FOREGROUND);
+            m.putExtra("send", send);
+            ctx.sendBroadcast(m);
         } catch (Throwable ignored) { }
     }
 
@@ -807,6 +846,7 @@ public final class Hook implements IXposedHookLoadPackage {
 
     private static void ensureShareEntryEnabled(android.content.Context ctx) {
         if (ctx == null) return;
+        sHookCtx = ctx;
         try {
             android.content.ComponentName cn = new android.content.ComponentName(
                     MISHARE_PKG, TRAMPOLINE_CLASS);
@@ -815,6 +855,39 @@ public final class Hook implements IXposedHookLoadPackage {
                     android.content.pm.PackageManager.DONT_KILL_APP);
         } catch (Throwable t) {
             warnThrottled("shareentry:enable", "keep MiShare trampoline enabled failed (ignored)", t);
+        }
+    }
+
+    /** 发送页关闭后保持 AirDrop 发现/AWDL 无线电热：第二次、第三次搜索直接复用，不再等 7 秒 XOS 启动。 */
+    private static void hookKeepDiscoveryWarm(final ClassLoader cl) {
+        try {
+            Class<?> c = loadClass(cl, "com.miui.mishare.connectivity.AirDropShareBridge");
+            if (c == null) {
+                Log.w(TAG, "warm: AirDropShareBridge class not found");
+                return;
+            }
+            int n = 0;
+            for (java.lang.reflect.Method m : c.getDeclaredMethods()) {
+                String name = m.getName();
+                if (!"stopDiscover".equals(name)
+                        && !"releaseDiscoverAuthorization".equals(name)) continue;
+                if (!"void".equals(m.getReturnType().getName())) continue;
+                final String nm = name;
+                XC_MethodHook h = new XC_MethodHook() {
+                    @Override protected void beforeHookedMethod(MethodHookParam param) {
+                        try {
+                            if (isSending()) {
+                                param.setResult(null);
+                                infoThrottled("warm:keep", "keep discovery/radio warm: blocked " + nm);
+                            }
+                        } catch (Throwable ignored) { }
+                    }
+                };
+                if (hookQuietly("warm:" + name, m, h)) n++;
+            }
+            Log.i(TAG, "Loaded in MIShare: warm discovery guard hooks=" + n);
+        } catch (Throwable t) {
+            warnThrottled("warm:install", "warm discovery guard failed (ignored)", t);
         }
     }
 
@@ -855,6 +928,10 @@ public final class Hook implements IXposedHookLoadPackage {
         } catch (Throwable t) {
             warnThrottled("shareentry:install", "share entry guard install failed (ignored)", t);
         }
+        try {
+            android.content.Context c0 = currentApplication();
+            if (c0 != null) sHookCtx = c0;
+        } catch (Throwable ignored) { }
         try {
             android.content.Context ctx = currentApplication();
             if (ctx != null) ensureShareEntryEnabled(ctx);
@@ -1260,6 +1337,7 @@ public final class Hook implements IXposedHookLoadPackage {
             }
         }
         if (local == null) { Thread.sleep(100); return; }
+        sHookCtx = ctx;
         loadCachedPeer(ctx, nif);
         final byte[] localBytes = local.getAddress();
         java.net.Inet6Address group = java.net.Inet6Address.getByAddress(
@@ -1315,7 +1393,7 @@ public final class Hook implements IXposedHookLoadPackage {
                 // 就会判 Peer quiet 并做 TCP 探活，失败直接踢掉设备。缓存最后一次应答并
                 // 每 1.2 秒重放给组播，保持设备在列表里稳定可点。
                 if (lastResp != null) {
-                    if (now - lastRespAt > 30000L) {
+                    if (now - lastRespAt > 180000L) {
                         lastResp = null;
                     } else if (now - lastRefreshAt >= 1200L) {
                         try {
@@ -1719,11 +1797,20 @@ public final class Hook implements IXposedHookLoadPackage {
                             broadcastPageState(ctx, true);
                             nudgeMdnsBurst();
                             acquireDiscoveryWakeLock(ctx);
+                            sHookCtx = ctx;
                             if (sendPage) {
                                 sSendMode = true;
                                 sSendPendingUntil = 0;
                                 stopAutoCloseMonitor();
                                 broadcastSendMode(ctx, true);
+                                // 主进程 receiver 可能比发送页慢一点注册，补发一次，保证 warm 标记到位。
+                                final android.content.Context ctxR = ctx;
+                                new android.os.Handler(android.os.Looper.getMainLooper())
+                                        .postDelayed(new Runnable() {
+                                    @Override public void run() {
+                                        if (isSending()) broadcastSendMode(ctxR, true);
+                                    }
+                                }, 1500L);
                             } else if (!sSendMode) {
                                 sSendPendingUntil = 0;
                                 startAutoCloseMonitor(ctx);
@@ -1847,6 +1934,14 @@ public final class Hook implements IXposedHookLoadPackage {
                                 @Override
                                 public void onReceive(android.content.Context c, android.content.Intent intent) {
                                     try {
+                                        if (intent != null && "org.haotian.xoscompat.action.SEND_MODE_STATE"
+                                                .equals(intent.getAction())) {
+                                            boolean sm = intent.getBooleanExtra("send", false);
+                                            sSendMode = sm;
+                                            if (!sm) sSendPendingUntil = 0;
+                                            Log.i(TAG, "main process send mode=" + sm);
+                                            return;
+                                        }
                                         if (intent != null && "org.haotian.xoscompat.action.CLOSE_AIRDROP_SILENT"
                                                 .equals(intent.getAction())) {
                                             try {
@@ -2022,6 +2117,11 @@ public final class Hook implements IXposedHookLoadPackage {
                             };
                             android.content.IntentFilter filter = new android.content.IntentFilter(
                                     "org.haotian.xoscompat.action.OPEN_AIRDROP");
+                            // SEND_MODE_STATE 只让主进程接收：如果 UI 进程也注册，同包广播会只投给 UI，
+                            // 主进程拿不到 send mode，页面关闭后的 warm 保持就不会生效。
+                            if (isMainMiShareProcess()) {
+                                filter.addAction("org.haotian.xoscompat.action.SEND_MODE_STATE");
+                            }
                             ctx.registerReceiver(receiver, filter,
                                     android.content.Context.RECEIVER_EXPORTED);
                             Log.i(TAG, "Loaded in MIShare: tile action bridge");

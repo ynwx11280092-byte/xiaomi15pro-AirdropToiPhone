@@ -52,6 +52,7 @@ trim_log "$NATIVE_DIR/owly-bridge.log"
 mlog "boot: service start (kernel $(uname -r), profile $PROFILE_ID)"
 wait_boot || mlog "warning: boot_completed/MIShare not ready after 180s, continuing"
 # trampoline 常开，分享面板重复项由 IntentResolver 过滤隐藏；开机确保组件没有被 MiShare 禁掉。
+settings put global haotian_send_mode 0 >/dev/null 2>&1 || true
 pm enable --user 0 com.miui.mishare.connectivity/com.xiaomi.sharop.AirDropShareTrampolineActivity >/dev/null 2>&1 || true
 mlog "boot: running checks"
 

@@ -2,6 +2,16 @@
 
 只记录修复过的问题和原因，不再按功能迭代展开。
 
+## v2.2.0 - 2026-12-26
+
+- 实测冷启动时间线：`startDomestXOsComm` 22:23:20.272 → `XOS started` 22:23:27.603，无线电启动 7.3s；mDNS 就绪后 53ms 收到 iPhone 应答，0.7s 完成 /Discover。
+- 页面关闭后 warm 保持：send mode 下拦截 AirDropShareBridge 的 stopDiscover/releaseDiscoverAuthorization，保留 xos0/RawMdnsBrowser/mDNS 探测，第二次/第三次搜索复用热无线电。
+- 跨进程 send mode：页面只让 MiShare 主进程注册 SEND_MODE_STATE 接收器并补发一次；Settings.Global 兜底。
+- mDNS 应答重放 30s → 180s，页面关闭期间继续刷新，避免 9.5s 静默 eviction。
+- 关闭磁贴时重置 haotian_send_mode、force-stop MiShare 并恢复 Wi-Fi。
+
+只记录修复过的问题和原因，不再按功能迭代展开。
+
 ## v2.1.0 - 2026-12-26
 
 - 实测成功/失败两次日志对比：

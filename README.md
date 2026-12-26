@@ -19,7 +19,7 @@
 ## 安装
 
 1. 打开 Wi-Fi，确认没有正在运行的 AirDrop 会话。
-2. 在 KernelSU/SukiSU 里刷入 `release/Xiaomi-iPhone_Airdrop-2.1.0-combined.zip`。
+2. 在 KernelSU/SukiSU 里刷入 `release/Xiaomi-iPhone_Airdrop-2.2.0-combined.zip`。
 3. 打开 LSPosed，启用「与iPhone隔空投送」，作用域勾选小米互传和系统分享。
 4. 重启手机。
 5. 安装后先跑一次检查：
@@ -37,6 +37,15 @@ su -c 'sh /data/adb/modules/haotian_airdrop/verify.sh'
 - 再短按一次关闭；等待被搜索时 60 秒没有真实文件传输自动关闭；主动投送时不自动关闭，直到手动关闭磁贴。
 - 分享面板选「与 Apple 设备互传」：直接进入 MiShare 发送页，不再弹投送/接收选择通知。
 - 传输过程通知由 MiShare 自己显示；本模块不再额外弹选择通知。
+
+## 2.2.0 二次/三次搜索复用无线电
+
+- 实测 XOS/AWDL 无线电冷启动 `startDomestXOsComm` 到 `XOS started` 约 7.3 秒；mDNS 响应只要 53ms，`/Discover` 0.7 秒。慢在无线电，不在查询。
+- 发送页关闭后不再立刻释放发现/AWDL：send mode 下拦截 `AirDropShareBridge.stopDiscover/releaseDiscoverAuthorization`，保持 xos0、RawMdnsBrowser、mDNS 探测运行；再次分享直接复用热无线电。
+- 关闭磁贴仍是唯一收尾：会 force-stop MiShare、结束 AirDropService、释放无线电并恢复 Wi-Fi。
+- 跨进程 send mode：页面广播给 MiShare 主进程（只主进程注册 receiver），Settings.Global 兜底；主进程也纳入 warm 判定。
+- mDNS 应答重放上限从 30 秒延长到 180 秒；页面关闭期间也保持刷新，避免已发现设备被踢。
+- 实测：页面关闭后 ex=1/xos0 保留；再次打开页面 0.5 秒内到位，`startDiscover` 0.4 秒内重新获取授权并复用已启动的 XOS，不再重新等 7 秒。
 
 ## 2.1.0 实测定位后的优化（关键）
 
@@ -141,7 +150,7 @@ su -c 'sh /data/adb/modules/haotian_airdrop/verify.sh'
 
 ## 文件
 
-- 组合包：`release/Xiaomi-iPhone_Airdrop-2.1.0-combined.zip`
+- 组合包：`release/Xiaomi-iPhone_Airdrop-2.2.0-combined.zip`
 - 单独 APK：`release/Haotian-XOS-Compat.apk`
 - 校验：`release/SHA256SUMS`
 - 完整更新记录：`CHANGELOG.md`

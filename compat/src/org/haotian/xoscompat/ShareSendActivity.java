@@ -28,6 +28,7 @@ public class ShareSendActivity extends Activity {
         new Thread(new Runnable() {
             @Override public void run() {
                 grantAll(src);
+                AirDropOpener.setSendModeViaRoot(1);
                 if (hasFileUri(src)) {
                     Log.i("HaotianBle", "ShareSendActivity file URI -> root fallback");
                     AirDropOpener.openSend(ShareSendActivity.this, src);

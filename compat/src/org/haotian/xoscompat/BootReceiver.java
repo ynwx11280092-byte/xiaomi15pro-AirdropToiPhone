@@ -9,7 +9,8 @@ import android.content.SharedPreferences;
 /** 重启/更新后清掉上一次遗留的“磁贴开启”状态，并确保 MiShare trampoline 组件可用（重复项由解析器隐藏）。 */
 public class BootReceiver extends BroadcastReceiver {
     private static final String TRAMPOLINE_CMD =
-            "pm enable --user 0 com.miui.mishare.connectivity/"
+            "settings put global haotian_send_mode 0 >/dev/null 2>&1;"
+                    + " pm enable --user 0 com.miui.mishare.connectivity/"
                     + "com.xiaomi.sharop.AirDropShareTrampolineActivity >/dev/null 2>&1";
 
     @Override

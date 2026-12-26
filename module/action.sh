@@ -31,6 +31,7 @@ else
 fi
 echo ""
 
+settings put global haotian_send_mode 0 >/dev/null 2>&1 || true
 if [ -f "$NATIVE_DIR/saved.env" ] || [ -e /sys/class/net/xos0 ] || \
    { [ -n "$DRIVER" ] && [ -e "/sys/module/$DRIVER/parameters/pt_activate" ]; }; then
   echo "检测到 AirDrop 会话，正在结束并恢复 Wi-Fi（最多约 1 分钟）..."
