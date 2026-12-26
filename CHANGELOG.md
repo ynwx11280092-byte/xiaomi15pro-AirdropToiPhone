@@ -2,6 +2,14 @@
 
 只记录修复过的问题和原因，不再按功能迭代展开。
 
+## v3.2.0 - 2026-12-27
+
+- 修复进入分享入口卡顿：app 读 `/sys/class/net/xos0` 被 SELinux 拒绝导致 XOS 热复用仍白等 4.2s；改用 getprop/NetworkInterface 检测。
+- 预热改非阻塞：接收 FGS 请求后 500ms 即打开发送页；AirDropReceive 先持 AWDL，页面加入 AirDropSend，首次 /Discover 仍成功。
+- 实测热复用页面 init→Peer discovered 0.86s；冷启动页面约 1s 内打开，不再 4.5s 卡入口。
+
+只记录修复过的问题和原因，不再按功能迭代展开。
+
 ## v3.1.0 - 2026-12-27
 
 - 复刻用户发现的“先接收预热、再发送”路径：ShareSendActivity 冷启动时先拉起接收 FGS，等 XOS/AirDropReceive + 广告，监听 iPhone `_airdrop._tcp.local` 查询后再切发送页；热复用/缓存跳过预热。

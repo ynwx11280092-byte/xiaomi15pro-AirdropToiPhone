@@ -19,7 +19,7 @@
 ## 安装
 
 1. 打开 Wi-Fi，确认没有正在运行的 AirDrop 会话。
-2. 在 KernelSU/SukiSU 里刷入 `release/Xiaomi-iPhone_Airdrop-3.1.0-combined.zip`。
+2. 在 KernelSU/SukiSU 里刷入 `release/Xiaomi-iPhone_Airdrop-3.2.0-combined.zip`。
 3. 打开 LSPosed，启用「与iPhone隔空投送」，作用域勾选小米互传和系统分享。
 4. 重启手机。
 5. 安装后先跑一次检查：
@@ -37,6 +37,14 @@ su -c 'sh /data/adb/modules/haotian_airdrop/verify.sh'
 - 再短按一次关闭；等待被搜索时 60 秒没有真实文件传输自动关闭；主动投送时不自动关闭，直到手动关闭磁贴。
 - 分享面板选「与 Apple 设备互传」：直接进入 MiShare 发送页，不再弹投送/接收选择通知。
 - 传输过程通知由 MiShare 自己显示；本模块不再额外弹选择通知。
+
+## 3.2.0 修复进入“与iPhone互传”卡顿
+
+- 根因：3.1.0 的预热判断在 app 进程读 `/sys/class/net/xos0`，被 SELinux 拒绝，永远返回 false；即使 XOS 已经在热复用，也会白等 4.2 秒（+350ms），日志实测 00:24:30.030→34.590（4.56 秒）后才打开发送页，造成“卡一下”。
+- 修复：用 `getprop sys.xos.exclusive`（备用 `NetworkInterface.getByName("xos0")`）判断；XOS 已运行时**跳过预热**，直接发送页。
+- 冷启动预热改为**非阻塞**：root 拉起接收 FGS → 等 500ms 让 AirDropReceive 先拿到 AWDL → 立刻打开发送页；不再等待 XOS/iPhone 查询。实测接收先持有 `{AirDropReceive=1}`，页面打开后加入 `{AirDropReceive=1, AirDropSend=1}`，`/Discover` 仍首次成功。
+- 实测：热复用入口 `prewarm skip` → 页面 init 00:25:31.882 → Peer discovered 00:25:32.738（**0.86 秒**）；冷启动入口不再白等 4.5 秒，页面约 1 秒内打开，XOS 启动后首次 `/Discover OK`（00:27:19.797），缓存/refresh 保持。
+- mDNS 记录、成功缓存、失败恢复、onPause 停查询等 3.0/3.1 能力保持不变；iPhone→Xiaomi 接收路径无大改。
 
 ## 3.1.0 复刻“先接收预热、再发送”的可靠路径
 
@@ -189,7 +197,7 @@ su -c 'sh /data/adb/modules/haotian_airdrop/verify.sh'
 
 ## 文件
 
-- 组合包：`release/Xiaomi-iPhone_Airdrop-3.1.0-combined.zip`
+- 组合包：`release/Xiaomi-iPhone_Airdrop-3.2.0-combined.zip`
 - 单独 APK：`release/Haotian-XOS-Compat.apk`
 - 校验：`release/SHA256SUMS`
 - 完整更新记录：`CHANGELOG.md`

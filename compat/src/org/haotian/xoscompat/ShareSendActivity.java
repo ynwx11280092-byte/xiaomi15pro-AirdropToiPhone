@@ -98,29 +98,36 @@ public class ShareSendActivity extends Activity {
      * 只有在 XOS 未运行时才做（冷启动）；热复用/缓存命中时跳过，保持 0.2 秒级搜索。
      */
     private void maybePrewarmReceive() {
-        if (new File("/sys/class/net/xos0").exists()) {
-            Log.i("HaotianBle", "prewarm: xos0 already active, skip receive warmup");
+        // 关键：app 进程读 /sys/class/net/xos0 会被 SELinux 拒绝，之前导致即使热复用也误判为冷启动、
+        // 每次白等 4.5 秒（用户反馈的“卡一下”）。改用 getprop sys.xos.exclusive / NetworkInterface 判定。
+        if (xosActive()) {
+            Log.i("HaotianBle", "prewarm: xos already active, skip receive warmup");
             return;
         }
         long t0 = System.currentTimeMillis();
-        Log.i("HaotianBle", "prewarm: start receive warmup before send page");
+        Log.i("HaotianBle", "prewarm: start receive warmup (non-blocking) before send page");
         AirDropOpener.startReceiveForegroundViaRoot();
-        boolean xos = false;
-        boolean seen = false;
-        while (System.currentTimeMillis() - t0 < 4200L) {
-            long elapsed = System.currentTimeMillis() - t0;
-            if (!xos && new File("/sys/class/net/xos0").exists()) {
-                xos = true;
-                Log.i("HaotianBle", "prewarm: xos0 ready at " + elapsed + "ms");
-            }
-            seen = mIphoneSearching.get();
-            if (xos && seen) break;
-            if (xos && !seen && elapsed >= 2500L) break;
-            sleep(80L);
-        }
-        if (seen) sleep(280L); else sleep(350L);
-        Log.i("HaotianBle", "prewarm: done xos=" + xos + " iphoneSeen=" + seen
-                + " totalMs=" + (System.currentTimeMillis() - t0));
+        // 留 500ms 让接收 FGS 请求先进入 MiShare（AirDropReceive 通常能先拿到 AWDL），
+        // 然后立刻打开发送页；XOS/AirDropReceive 与发送页并行启动，不再把页面入口卡住 2.5~4.5 秒。
+        sleep(500L);
+        Log.i("HaotianBle", "prewarm: receive requested, launch send page after "
+                + (System.currentTimeMillis() - t0) + "ms (iphoneSeen=" + mIphoneSearching.get() + ")");
+    }
+
+    private static boolean xosActive() {
+        try {
+            Process p = Runtime.getRuntime().exec(new String[]{"getprop", "sys.xos.exclusive"});
+            java.io.BufferedReader br = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(p.getInputStream()));
+            String v = br.readLine();
+            br.close();
+            try { p.waitFor(); } catch (Throwable ignored) { }
+            if (v != null && "1".equals(v.trim())) return true;
+        } catch (Throwable ignored) { }
+        try {
+            if (java.net.NetworkInterface.getByName("xos0") != null) return true;
+        } catch (Throwable ignored) { }
+        return false;
     }
 
     @Override
