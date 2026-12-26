@@ -267,6 +267,10 @@ public class AirDropTileService extends TileService {
                 + MISHARE_PKG + "/com.xiaomi.sharop.service.AirDropService >/dev/null 2>&1;"
                 + " sleep 0.2; am force-stop " + MISHARE_PKG + " >/dev/null 2>&1;"
                 + " settings put global haotian_send_mode 0 >/dev/null 2>&1;"
+                + " cp /data/user/0/com.miui.mishare.connectivity/files/haotian-mdns.log"
+                + " /sdcard/Download/haotian-mdns.log 2>/dev/null;"
+                + " cp /data/user/0/com.miui.mishare.connectivity/files/haotian-mdns-success.json"
+                + " /sdcard/Download/haotian-mdns-success.json 2>/dev/null;"
                 + " pm enable --user 0 " + MISHARE_PKG
                 + "/com.xiaomi.sharop.AirDropShareTrampolineActivity >/dev/null 2>&1;"
                 + " [ -f $N/supervisor.pid ] && kill -TERM $(cat $N/supervisor.pid) 2>/dev/null;"

@@ -2,6 +2,16 @@
 
 只记录修复过的问题和原因，不再按功能迭代展开。
 
+## v3.0.0 - 2026-12-27
+
+- 发现子系统重构：新增 MdnsStore（成功缓存 + 全量 mDNS 记录）与 MdnsNativeHooks（真实 /Discover 成功/失败回调）。
+- 成功缓存：/Discover 真正成功才写入；页面打开重放成功应答；失败拉黑 60s、清空重放、立刻新查询 burst；成功后恢复 refresh。
+- 修复：成功/应答入库时序（pending success）、非 AirDrop 应答污染、goodbye 误刷新、peer 前导 '/' 阻塞 20 秒、重放单播卡顿、onPause hook、网络重绑、诊断模式热循环。
+- 实测：00:12 缓存重放 0.26s 发现；00:10 失败恢复 attempt 2 成功；refresh 持续到 #20 不掉；23:21 热复用 0.17/0.43/0.20s。
+- mDNS 日志/成功缓存写入 MiShare 外部 files 目录，adb 可拉取。
+
+只记录修复过的问题和原因，不再按功能迭代展开。
+
 ## v2.2.7 - 2026-12-26
 
 - 23:21 用户实测热复用：页面→Peer discovered 0.17s/0.43s/0.20s；23:01 稳 91s（refresh 77、silentMs=27）。

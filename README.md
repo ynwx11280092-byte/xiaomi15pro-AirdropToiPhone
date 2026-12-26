@@ -19,7 +19,7 @@
 ## 安装
 
 1. 打开 Wi-Fi，确认没有正在运行的 AirDrop 会话。
-2. 在 KernelSU/SukiSU 里刷入 `release/Xiaomi-iPhone_Airdrop-2.2.7-combined.zip`。
+2. 在 KernelSU/SukiSU 里刷入 `release/Xiaomi-iPhone_Airdrop-3.0.0-combined.zip`。
 3. 打开 LSPosed，启用「与iPhone隔空投送」，作用域勾选小米互传和系统分享。
 4. 重启手机。
 5. 安装后先跑一次检查：
@@ -37,6 +37,20 @@ su -c 'sh /data/adb/modules/haotian_airdrop/verify.sh'
 - 再短按一次关闭；等待被搜索时 60 秒没有真实文件传输自动关闭；主动投送时不自动关闭，直到手动关闭磁贴。
 - 分享面板选「与 Apple 设备互传」：直接进入 MiShare 发送页，不再弹投送/接收选择通知。
 - 传输过程通知由 MiShare 自己显示；本模块不再额外弹选择通知。
+
+## 3.0.0 发现子系统重构：mDNS 记录 + 成功缓存 + 自动恢复
+
+- **新增 MdnsStore**：持久化 AirDrop mDNS 记录（完整应答包 Base64、peer、qname、successCount/failCount/blockedUntil/replayCount）；只有真正 `/Discover` 成功才标记成功；记录过滤：只认 `_airdrop._tcp.local`、要求有 answer 且 TTL>0；自动剔除 `_applicationServicePairing`、goodbye、非 AirDrop 记录；peer 统一规范化（去前导 `/` 和 scope）。
+- **新增 MdnsNativeHooks**：`a.b0.h`（Peer found 日志）、`a.b0.g`（Discover 结果）、`AirDropClient` 失败回调、`sendDiscover` 返回非空 `a.r1`（唯一可靠的成功信号）。失败时拉黑记录 60 秒、清空重放缓存、立即发起新查询 burst；成功后恢复 mDNS refresh，避免 9.5 秒 eviction。
+- **打开页面即重放成功缓存**：冷启动等 XOS 1.5 秒（settle 期间 iPhone 查询排队，结束后立刻单播回问），然后重放最近成功记录；热页面直接复用。旧端点 CONNECT_TIMEOUT/CONNECT_FAILED 会自动拉黑并走原生重试。
+- **mDNS 全量记录**：事件写入 MiShare 外部目录，adb 可直接拉取：
+  - `/sdcard/Android/data/com.miui.mishare.connectivity/files/haotian-mdns.log`
+  - `/sdcard/Android/data/com.miui.mishare.connectivity/files/haotian-mdns-success.json`
+  - logcat tag：`HaotianMdns`。导出/关磁贴时也会尝试复制到 Download。
+- 实测（00:12）：重放成功记录 len=209（age=40s）→ 43.931 `REPLAY` → 43.936 peerFound → 44.190 `sendDiscover result=a.r1`，**缓存重放 0.26 秒完成发现**，successCount=6；页面关闭后 refresh 继续到 #20（age=26s），未再出现 9.5 秒掉设备。
+- 失败恢复实测（00:10:52）：重放旧端点 CONNECT_TIMEOUT → 拉黑 60 秒 + 新查询 burst → attempt 2 `/Discover OK`，总耗时约 1.5 秒；00:09:39 同样从 timeout 恢复到发现约 3 秒。
+- 之前实测保留：23:21 热复用 0.17s/0.43s/0.20s；23:01 稳 91 秒（refresh 77）；冷启动 `/Discover` LINK_ERROR/CONNECT_FAILED 通过 1.5 秒 settle + 排队直问缓解。
+- iPhone 侧要求：解锁亮屏、自动锁定 5 分钟/永不；选完“所有人（10分钟）”后重新打开并停留隔空投送面板；小米发送页打开时 iPhone 才能看到 Xiaomi。iPhone 回包时通常 0.2~2.4 秒发现；iPhone 完全不回包时仍需先让它回包（本模块无法强制 iPhone 的接收策略）。iPhone→Xiaomi 接收路径未做大的改动。
 
 ## 2.2.7 冷启动 /Discover 与后台查询收尾
 
@@ -167,7 +181,7 @@ su -c 'sh /data/adb/modules/haotian_airdrop/verify.sh'
 
 ## 文件
 
-- 组合包：`release/Xiaomi-iPhone_Airdrop-2.2.7-combined.zip`
+- 组合包：`release/Xiaomi-iPhone_Airdrop-3.0.0-combined.zip`
 - 单独 APK：`release/Haotian-XOS-Compat.apk`
 - 校验：`release/SHA256SUMS`
 - 完整更新记录：`CHANGELOG.md`

@@ -22,6 +22,7 @@ public class TileOffActivity extends Activity {
         new Thread(new Runnable() {
             @Override public void run() {
                 if (probeMode >= 0) AirDropOpener.setProbeModeViaRoot(probeMode);
+                AirDropOpener.exportMdnsDiagnosticsViaRoot();
                 AirDropOpener.enableShareEntryViaRoot();
             }
         }, "HaotianTileOffHide").start();

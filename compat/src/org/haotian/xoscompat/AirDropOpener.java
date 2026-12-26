@@ -78,6 +78,26 @@ final class AirDropOpener {
         runRootResult(cmd);
     }
 
+    /** 把 MiShare 私有 mDNS 记录（日志 + 成功缓存 JSON）导出到 Download，供分析。 */
+    static void exportMdnsDiagnosticsViaRoot() {
+        String ext = "/storage/emulated/0/Android/data/com.miui.mishare.connectivity/files/";
+        String cmd = "PID=$(pidof com.miui.mishare.connectivity); echo PID=$PID;"
+                + " for s in " + ext + "haotian-mdns.log /sdcard/Android/data/com.miui.mishare.connectivity/files/haotian-mdns.log"
+                + " /data/user/0/com.miui.mishare.connectivity/files/haotian-mdns.log; do"
+                + " cp $s /sdcard/Download/haotian-mdns.log 2>&1; done;"
+                + " for s in " + ext + "haotian-mdns-success.json /sdcard/Android/data/com.miui.mishare.connectivity/files/haotian-mdns-success.json"
+                + " /data/user/0/com.miui.mishare.connectivity/files/haotian-mdns-success.json; do"
+                + " cp $s /sdcard/Download/haotian-mdns-success.json 2>&1; done;"
+                + " if [ -n \"$PID\" ]; then"
+                + " nsenter -t $PID -m -- cp /data/user/0/com.miui.mishare.connectivity/files/haotian-mdns.log /sdcard/Download/haotian-mdns.log 2>&1;"
+                + " nsenter -t $PID -m -- cp /data/user/0/com.miui.mishare.connectivity/files/haotian-mdns-success.json /sdcard/Download/haotian-mdns-success.json 2>&1;"
+                + " fi;"
+                + " ls -l /sdcard/Download/haotian-mdns* 2>&1;"
+                + " echo MDNS_EXPORT_OK";
+        String out = runRootResult(cmd);
+        Log.i("HaotianBle", "exportMdnsDiagnosticsViaRoot=" + out.replace('\n', ' '));
+    }
+
     /** 诊断开关：mDNS 探测模式 1=完整 2=只监听/扇出/刷新 0=只用原生 RawMdnsBrowser。 */
     static void setProbeModeViaRoot(int mode) {
         String cmd = "settings put global haotian_mdns_probe " + mode

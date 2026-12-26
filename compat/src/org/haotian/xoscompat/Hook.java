@@ -70,6 +70,11 @@ public final class Hook implements IXposedHookLoadPackage {
     private static volatile boolean sColdSettleLogged;
     private static volatile boolean sProbeDisabledLogged;
     private static volatile boolean sProbePassiveLogged;
+    // 原生 /Discover 失败 -> 清掉缓存重放并立刻发起新一轮查询
+    private static volatile boolean sMdnsClearLastResp;
+    private static volatile long sMdnsForceFreshAt;
+    private static volatile byte[] sMdnsLastPacket;
+    private static volatile boolean sMdnsRestoreRefresh;
     private static android.os.PowerManager.WakeLock sDiscoveryWakeLock;
     private static int sAutoCloseGen;
     private static java.lang.ref.WeakReference<android.app.Activity> sLastPage;
@@ -172,6 +177,11 @@ public final class Hook implements IXposedHookLoadPackage {
             hookKeepDiscoveryWarm(cl);
         } catch (Throwable t) {
             warnThrottled("mishare:warm", "warm discovery hook failed (ignored)", t);
+        }
+        try {
+            org.haotian.xoscompat.MdnsNativeHooks.install(cl);
+        } catch (Throwable t) {
+            warnThrottled("mishare:mdnsnative", "mdns native hooks failed (ignored)", t);
         }
         // 控制中心磁贴「iPhone 隔空投送」：磁贴通过广播请求 MiShare 进程自己打开
         // AirDrop 设置页（该 Activity 未导出，外部 App/root 启动会受限）。
@@ -785,6 +795,34 @@ public final class Hook implements IXposedHookLoadPackage {
         sMdnsBurst = true;
     }
 
+    /** 原生 AirDropService 真正/Discover 成功（Peer discovered）时：把当前应答标记为成功并持久化。 */
+    static void onMdnsNativeSuccess(String peerInfo) {
+        android.content.Context ctx = currentApplication();
+        try {
+            MdnsStore.onPeerDiscovered(ctx, peerInfo);
+        } catch (Throwable t) {
+            Log.w(TAG, "mdns success store failed: " + t);
+        }
+        sMdnsRestoreRefresh = true;
+        sMdnsClearLastResp = false;
+        Log.i(TAG, "native mdns SUCCESS peer=" + peerInfo + " (restore refresh)");
+    }
+
+    /** 原生 AirDropClient /Discover 失败：拉黑当前缓存、清缓存重放并立刻重新查询。 */
+    static void onMdnsNativeFailure(String kind) {
+        android.content.Context ctx = currentApplication();
+        boolean hit = false;
+        try {
+            hit = MdnsStore.onDiscoverFailure(ctx, kind);
+        } catch (Throwable t) {
+            Log.w(TAG, "mdns failure store failed: " + t);
+        }
+        sMdnsClearLastResp = true;
+        sMdnsForceFreshAt = System.currentTimeMillis();
+        Log.i(TAG, "native mdns FAILURE " + kind + " hitCache=" + hit
+                + " -> clear lastResp + fresh query burst");
+    }
+
     private static boolean discoveryRequested() {
         try {
             return sAirDropRequested || "1".equals(xosExclusiveValue());
@@ -1294,6 +1332,34 @@ public final class Hook implements IXposedHookLoadPackage {
         t.start();
     }
 
+    /** 只处理 AirDrop 服务的包；iPhone 还会发 _applicationServicePairing 等 mDNS，不能混进来刷新/缓存。 */
+    private static boolean isAirDropPacket(byte[] d, int len) {
+        try {
+            if (d == null || len < 20) return false;
+            // 匹配 DNS 名称标签序列：8 "_airdrop" 4 "_tcp" 5 "local"
+            byte[] patA = new byte[] { 8, '_', 'a', 'i', 'r', 'd', 'r', 'o', 'p' };
+            byte[] patB = new byte[] { 4, '_', 't', 'c', 'p' };
+            boolean a = false, b = false;
+            for (int i = 0; i + patA.length <= len; i++) {
+                boolean ok = true;
+                for (int j = 0; j < patA.length; j++) {
+                    if (d[i + j] != patA[j]) { ok = false; break; }
+                }
+                if (ok) { a = true; break; }
+            }
+            for (int i = 0; i + patB.length <= len; i++) {
+                boolean ok = true;
+                for (int j = 0; j < patB.length; j++) {
+                    if (d[i + j] != patB[j]) { ok = false; break; }
+                }
+                if (ok) { b = true; break; }
+            }
+            return a && b;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     private static byte[] buildPtrQuery(boolean qu) {
         byte[] q = new byte[] {
             0, 0, 0, 0,             // ID, flags (query)
@@ -1333,6 +1399,26 @@ public final class Hook implements IXposedHookLoadPackage {
             return sb.length() == 0 ? "?" : sb.toString();
         } catch (Throwable t) {
             return "?";
+        }
+    }
+
+    private static java.net.Inet6Address parseLinkLocalPeer(String peer, java.net.NetworkInterface nif) {
+        try {
+            if (peer == null || peer.isEmpty()) return null;
+            // peer 可能是 Inet6Address.toString() 形式 "/fe80::...%xos0"，必须去掉前导 '/' 和 scope，
+            // 否则 InetAddress.getByName 会当主机名做 DNS 查询，阻塞 20 秒（实测 00:01:29 重放卡住）。
+            String p = MdnsStore.normalizePeer(peer);
+            if (p.isEmpty()) return null;
+            for (int i = 0; i < p.length(); i++) {
+                char c = p.charAt(i);
+                if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+                        || c == ':' || c == '.')) return null;
+            }
+            java.net.InetAddress a = java.net.InetAddress.getByName(p);
+            if (!(a instanceof java.net.Inet6Address)) return null;
+            return java.net.Inet6Address.getByAddress(null, a.getAddress(), nif.getIndex());
+        } catch (Throwable t) {
+            return null;
         }
     }
 
@@ -1447,14 +1533,22 @@ public final class Hook implements IXposedHookLoadPackage {
             ch.socket().bind(new java.net.InetSocketAddress(5353));
             ch.join(group, nif);
             ch.configureBlocking(false);
-            Log.i(TAG, "mDNS probe ready on xos0 " + local);
+            Log.i(TAG, "mDNS probe ready on xos0 " + local + " filesDir=" + ctx.getFilesDir()
+                    + " extDir=" + MdnsStore.externalDirPath(ctx));
+            try {
+                MdnsStore.pruneNonAirDrop(ctx);
+                MdnsStore.appendEvent(ctx, "probe ready; store " + MdnsStore.summary(ctx));
+            } catch (Throwable ignored) { }
 
             long start = System.currentTimeMillis();
             final long sessionStart = start;
             long nextMc = 0, nextUnicast = 0, fanoutWinStart = -1000, lastStat = 0, lastNetCheck = 0;
             int queries = 0, mcCount = 0, rx = 0, extRx = 0, extResp = 0, extQuery = 0;
             int fanout = 0, fanoutWin = 0, logged = 0;
-            int uniSent = 0, mcSent = 0, sendErr = 0, directQu = 0;
+            int uniSent = 0, mcSent = 0, sendErr = 0, directQu = 0, replayed = 0;
+            long replayPageAt = -1;
+            java.net.Inet6Address pendingDirectPeer = null;
+            String lastQname = "_airdrop._tcp.local";
             byte[] lastResp = null;
             long lastRespAt = 0, lastRefreshAt = 0;
             int refreshes = 0;
@@ -1498,6 +1592,89 @@ public final class Hook implements IXposedHookLoadPackage {
                     if (cur == null || !cur.equals(target)) {
                         Log.i(TAG, "mDNS network changed; restart probe old=" + target + " new=" + cur);
                         return;
+                    }
+                }
+                // 原生 /Discover 失败：清掉缓存应答，立即重发查询（避免陈旧端点继续触发 CONNECT_FAILED）。
+                if (sMdnsClearLastResp) {
+                    sMdnsClearLastResp = false;
+                    lastResp = null;
+                    lastRespAt = 0;
+                    lastRefreshAt = 0;
+                    Log.i(TAG, "mdns cached response cleared after native failure");
+                }
+                if (sMdnsForceFreshAt > 0) {
+                    sMdnsForceFreshAt = 0;
+                    start = now;
+                    nextMc = 0;
+                    nextUnicast = 0;
+                    Log.i(TAG, "mdns fresh query burst after native failure");
+                }
+                if (sMdnsRestoreRefresh) {
+                    sMdnsRestoreRefresh = false;
+                    if (sMdnsLastPacket != null && sMdnsLastPacket.length >= 12) {
+                        lastResp = sMdnsLastPacket;
+                        lastRespAt = now;
+                        lastRefreshAt = 0;
+                        Log.i(TAG, "mDNS refresh restored after /Discover recovery (len="
+                                + sMdnsLastPacket.length + ")");
+                    }
+                }
+                // 冷启动 settle 期间收到的 iPhone 查询，先排队；settle 结束再立刻单播回问，
+                // 既保留 iPhone 查询来源，又避免过早点亮 /Discover 触发 LINK_ERROR。
+                if (!coldSettle && allowQueries && !passiveProbe && pendingDirectPeer != null) {
+                    try {
+                        java.net.Inet6Address scoped = java.net.Inet6Address.getByAddress(
+                                null, pendingDirectPeer.getAddress(), nif.getIndex());
+                        ch.send(java.nio.ByteBuffer.wrap(buildPtrQuery(true)),
+                                new java.net.InetSocketAddress(scoped, 5353));
+                        directQu++;
+                        nextMc = now + 150;
+                        nextUnicast = now + 300;
+                        Log.i(TAG, "mDNS queued direct QU -> " + pendingDirectPeer);
+                    } catch (Throwable e) {
+                        sendErr++;
+                        if (sendErr <= 5) Log.w(TAG, "mDNS queued direct QU failed: " + e);
+                    }
+                    pendingDirectPeer = null;
+                }
+                // 页面打开后（冷启动则等 settle 结束），把“曾经连接成功”的 mDNS 应答重放给
+                // 原生 RawMdnsBrowser，并优先单播问已成功过的对端地址；旧端点失败时由
+                // AirDropClient failure hook 自动拉黑并触发全新查询。
+                if (allowQueries && !passiveProbe && sMainPageOpenedAt > 0
+                        && replayPageAt != sMainPageOpenedAt) {
+                    replayPageAt = sMainPageOpenedAt;
+                    try {
+                        MdnsStore.pruneNonAirDrop(ctx);
+                        java.util.List<MdnsStore.Record> cached = MdnsStore.replayCandidates(ctx, 8);
+                        int nReplay = 0;
+                        for (MdnsStore.Record rec : cached) {
+                            if (nReplay >= 2) break;
+                            if (rec.packet == null || rec.packet.length < 12) continue;
+                            if (!isAirDropPacket(rec.packet, rec.packet.length)) {
+                                Log.i(TAG, "mDNS replay skip non-AirDrop record len=" + rec.packet.length);
+                                continue;
+                            }
+                            try {
+                                ch.send(java.nio.ByteBuffer.wrap(rec.packet), dst);
+                                lastResp = rec.packet;
+                                lastRespAt = now;
+                                lastRefreshAt = now;
+                                sMdnsLastPacket = rec.packet;
+                                MdnsStore.noteReplay(ctx, rec);
+                                replayed++;
+                                nReplay++;
+                                // 单播由随后正常查询循环统一发送；重放阶段只发缓存应答，
+                                // 避免对旧地址的单播/解析拖住探测线程（曾出现 5~20 秒卡顿）。
+                            } catch (Throwable e) {
+                                Log.w(TAG, "mdns replay failed: " + e);
+                            }
+                        }
+                        if (nReplay > 0) {
+                            Log.i(TAG, "mDNS replay on page open: " + nReplay
+                                    + " cached success response(s)");
+                        }
+                    } catch (Throwable e) {
+                        Log.w(TAG, "mdns replay candidates failed: " + e);
                     }
                 }
                 // iPhone 的 mDNS 应答往往只来一两次；MiShare RawMdnsBrowser 9.5 秒没刷新
@@ -1576,7 +1753,7 @@ public final class Hook implements IXposedHookLoadPackage {
                     Log.i(TAG, "mDNS stats extRx=" + extRx + " extResp=" + extResp
                             + " extQuery=" + extQuery + " peers=" + recentPeerCount()
                             + " fanout=" + fanout + " q=" + queries + " uni=" + uniSent
-                            + " mc=" + mcSent + " err=" + sendErr);
+                            + " mc=" + mcSent + " err=" + sendErr + " replay=" + replayed);
                 }
                 rbuf.clear();
                 java.net.SocketAddress from = ch.receive(rbuf);
@@ -1599,6 +1776,13 @@ public final class Hook implements IXposedHookLoadPackage {
                 }
                 if (self) continue;
                 boolean isResp = (data[2] & 0x80) != 0;
+                if (!isAirDropPacket(data, len)) {
+                    if (extRx <= 12) {
+                        Log.i(TAG, "mDNS ignore non-AirDrop " + (isResp ? "response" : "query")
+                                + " from " + from + " len=" + len);
+                    }
+                    continue;
+                }
                 extRx++;
                 if (isResp) extResp++; else extQuery++;
                 if (extRx <= 20) {
@@ -1611,37 +1795,55 @@ public final class Hook implements IXposedHookLoadPackage {
                     cachePeer(ctx, src6);
                     if (extRx <= 20) Log.i(TAG, "mDNS peer cached " + src6);
                 }
-                if (!isResp) {
-                    // iPhone 查询包：打印 QNAME 确认是不是 _airdrop._tcp.local，并立即单播 QU，
-                    // 避免它只把面板开一瞬间、等不到我们下一轮定时查询。
-                    if (extQuery <= 5) {
-                        Log.i(TAG, "mDNS ext query qname=" + mdnsQuestionName(data, len)
-                                + " from=" + from);
+                if (isResp && src6 != null && src6.isLinkLocalAddress()) {
+                    try {
+                        MdnsStore.onResponse(ctx, data, src6.getHostAddress(), lastQname);
+                    } catch (Throwable t) {
+                        Log.w(TAG, "mdns store response failed: " + t);
                     }
+                }
+                if (!isResp) {
+                    // iPhone 查询包：记录 QNAME/来源；冷启动 settle 时排队，settle 结束立刻单播回问，
+                    // 热页面 2~6ms 内直接回问，避免 iPhone 只把面板开一瞬间。
+                    String qname = mdnsQuestionName(data, len);
+                    lastQname = qname;
+                    if (extQuery <= 5) {
+                        Log.i(TAG, "mDNS ext query qname=" + qname + " from=" + from);
+                    }
+                    try {
+                        MdnsStore.appendEvent(ctx, "ext query peer=" + from + " len=" + len
+                                + " qname=" + qname);
+                    } catch (Throwable ignored) { }
                     boolean directOk = sMainPageOpen && sMainSendPageOpen
                             && screenInteractive() && !passiveProbe;
                     if (directOk && src6 != null && src6.isLinkLocalAddress()) {
-                        try {
-                            java.net.Inet6Address scoped = java.net.Inet6Address.getByAddress(
-                                    null, src6.getAddress(), nif.getIndex());
-                            ch.send(java.nio.ByteBuffer.wrap(buildPtrQuery(true)),
-                                    new java.net.InetSocketAddress(scoped, 5353));
-                            directQu++;
-                            // 冷启动 settle 期间只回应 iPhone 的查询（单播，不刷组播），
-                            // 但不提前触发主动查询；settle 结束后才恢复正常节奏。
-                            if (!coldSettle) {
+                        if (coldSettle) {
+                            pendingDirectPeer = src6;
+                            if (directQu <= 10) {
+                                Log.i(TAG, "mDNS ext query during cold settle: queued direct QU -> "
+                                        + src6);
+                            }
+                        } else {
+                            try {
+                                java.net.Inet6Address scoped = java.net.Inet6Address.getByAddress(
+                                        null, src6.getAddress(), nif.getIndex());
+                                ch.send(java.nio.ByteBuffer.wrap(buildPtrQuery(true)),
+                                        new java.net.InetSocketAddress(scoped, 5353));
+                                directQu++;
                                 nextMc = now + 150;
                                 nextUnicast = now + 300;
+                                if (directQu <= 10) {
+                                    Log.i(TAG, "mDNS direct QU on query -> " + src6);
+                                }
+                            } catch (Throwable e) {
+                                sendErr++;
+                                if (sendErr <= 5) Log.w(TAG, "mDNS direct QU failed: " + e);
                             }
-                            if (directQu <= 10) Log.i(TAG, "mDNS direct QU on query -> " + src6
-                                    + (coldSettle ? " (cold settle)" : ""));
-                        } catch (Throwable e) {
-                            sendErr++;
-                            if (sendErr <= 5) Log.w(TAG, "mDNS direct QU failed: " + e);
                         }
                     }
                     continue;   // 查询包不扇出到组播
                 }
+                boolean positive = MdnsStore.hasPositiveTtl(data, len);
                 long h = 0;
                 int n = Math.min(len, 48);
                 for (int k = 0; k < n; k++) h = h * 31 + (data[k] & 0xff);
@@ -1656,9 +1858,17 @@ public final class Hook implements IXposedHookLoadPackage {
                 try {
                     ch.send(java.nio.ByteBuffer.wrap(data), dst);
                     fanout++;
-                    lastResp = data;
-                    lastRespAt = t;
-                    lastRefreshAt = t;
+                    if (positive) {
+                        lastResp = data;
+                        lastRespAt = t;
+                        lastRefreshAt = t;
+                        sMdnsLastPacket = data;
+                    } else {
+                        // goodbye：不要再把旧应答当刷新重放，否则会阻止设备被移除/更新。
+                        lastResp = null;
+                        lastRefreshAt = 0;
+                        Log.i(TAG, "mDNS goodbye from " + from + " len=" + len + " (stop refresh)");
+                    }
                 } catch (Throwable e) { }
                 if (logged < 5) {
                     logged++;
@@ -1668,7 +1878,8 @@ public final class Hook implements IXposedHookLoadPackage {
             Log.i(TAG, "mDNS probe done rx=" + rx + " extRx=" + extRx + " extResp=" + extResp
                     + " extQuery=" + extQuery + " fanout=" + fanout + " refreshes=" + refreshes
                     + " queries=" + queries + " uni=" + uniSent + " mc=" + mcSent
-                    + " err=" + sendErr + " peers=" + recentPeerCount());
+                    + " err=" + sendErr + " replay=" + replayed + " peers=" + recentPeerCount()
+                    + " store[" + MdnsStore.summary(ctx) + "]");
         } finally {
             if (ch != null) { try { ch.close(); } catch (Throwable ignored) { } }
             if (!"1".equals(xosExclusiveValue())) releaseDiscoveryWakeLock();
