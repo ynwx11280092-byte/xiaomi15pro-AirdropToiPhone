@@ -1,12 +1,18 @@
 package org.haotian.xoscompat;
 
 import android.app.Activity;
+import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.ComponentName;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.net.Uri;
 import android.os.Bundle;
 import android.util.Log;
+
+import java.io.File;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * 分享面板唯一入口「与iPhone设备互传」。
@@ -19,15 +25,37 @@ import android.util.Log;
 public class ShareSendActivity extends Activity {
     private static final String MISHARE_PKG = "com.miui.mishare.connectivity";
     private static final String TRAMPOLINE = "com.xiaomi.sharop.AirDropShareTrampolineActivity";
+    private static final String ACTION_IPHONE_SEARCHING =
+            "org.haotian.xoscompat.action.IPHONE_SEARCHING";
+    private final AtomicBoolean mIphoneSearching = new AtomicBoolean(false);
+    private BroadcastReceiver mIphoneReceiver;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         final Intent src = getIntent();
         if (src == null) { finish(); return; }
+        // 预热阶段监听 MiShare 主进程：收到 iPhone 的 _airdrop._tcp 查询就说明“苹果正在搜小米”，
+        // 与用户手动“先开等待被搜索页、再返回发送页”的时机一致。
+        try {
+            mIphoneReceiver = new BroadcastReceiver() {
+                @Override public void onReceive(Context c, Intent intent) {
+                    if (intent != null && ACTION_IPHONE_SEARCHING.equals(intent.getAction())) {
+                        mIphoneSearching.set(true);
+                        Log.i("HaotianBle", "prewarm: iPhone searching Xiaomi detected ("
+                                + intent.getStringExtra("peer") + ")");
+                    }
+                }
+            };
+            IntentFilter f = new IntentFilter(ACTION_IPHONE_SEARCHING);
+            registerReceiver(mIphoneReceiver, f, Context.RECEIVER_EXPORTED);
+        } catch (Throwable t) {
+            Log.w("HaotianBle", "prewarm receiver register failed: " + t);
+        }
         new Thread(new Runnable() {
             @Override public void run() {
                 grantAll(src);
+                maybePrewarmReceive();
                 AirDropOpener.setSendModeViaRoot(1);
                 if (hasFileUri(src)) {
                     Log.i("HaotianBle", "ShareSendActivity file URI -> root fallback");
@@ -62,6 +90,45 @@ public class ShareSendActivity extends Activity {
                 });
             }
         }, "HaotianShareSend").start();
+    }
+
+    /**
+     * 复刻用户发现的有效路径：先让小米进入“等待被苹果搜索”的接收态（XOS/AirDropReceive + 广告），
+     * 等 iPhone 开始搜小米（收到它的 mDNS 查询）或短暂预热后，再打开小米搜苹果的发送页。
+     * 只有在 XOS 未运行时才做（冷启动）；热复用/缓存命中时跳过，保持 0.2 秒级搜索。
+     */
+    private void maybePrewarmReceive() {
+        if (new File("/sys/class/net/xos0").exists()) {
+            Log.i("HaotianBle", "prewarm: xos0 already active, skip receive warmup");
+            return;
+        }
+        long t0 = System.currentTimeMillis();
+        Log.i("HaotianBle", "prewarm: start receive warmup before send page");
+        AirDropOpener.startReceiveForegroundViaRoot();
+        boolean xos = false;
+        boolean seen = false;
+        while (System.currentTimeMillis() - t0 < 4200L) {
+            long elapsed = System.currentTimeMillis() - t0;
+            if (!xos && new File("/sys/class/net/xos0").exists()) {
+                xos = true;
+                Log.i("HaotianBle", "prewarm: xos0 ready at " + elapsed + "ms");
+            }
+            seen = mIphoneSearching.get();
+            if (xos && seen) break;
+            if (xos && !seen && elapsed >= 2500L) break;
+            sleep(80L);
+        }
+        if (seen) sleep(280L); else sleep(350L);
+        Log.i("HaotianBle", "prewarm: done xos=" + xos + " iphoneSeen=" + seen
+                + " totalMs=" + (System.currentTimeMillis() - t0));
+    }
+
+    @Override
+    protected void onDestroy() {
+        try {
+            if (mIphoneReceiver != null) unregisterReceiver(mIphoneReceiver);
+        } catch (Throwable ignored) { }
+        super.onDestroy();
     }
 
     private boolean hasFileUri(Intent src) {

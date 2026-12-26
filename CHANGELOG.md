@@ -2,6 +2,14 @@
 
 只记录修复过的问题和原因，不再按功能迭代展开。
 
+## v3.1.0 - 2026-12-27
+
+- 复刻用户发现的“先接收预热、再发送”路径：ShareSendActivity 冷启动时先拉起接收 FGS，等 XOS/AirDropReceive + 广告，监听 iPhone `_airdrop._tcp.local` 查询后再切发送页；热复用/缓存跳过预热。
+- 实测 00:18：接收预热 → iPhone 查询 → 发送页 → 缓存重放 → 首次 `/Discover OK` → Peer discovered 2.29s；refresh 持续到 #10，successCount=7。
+- 保留 3.0.0 mDNS 记录/成功缓存/失败恢复；合入 2.2.7 的 onPause、网络重绑、冷启动 settle 等。
+
+只记录修复过的问题和原因，不再按功能迭代展开。
+
 ## v3.0.0 - 2026-12-27
 
 - 发现子系统重构：新增 MdnsStore（成功缓存 + 全量 mDNS 记录）与 MdnsNativeHooks（真实 /Discover 成功/失败回调）。

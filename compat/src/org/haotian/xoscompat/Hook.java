@@ -1814,6 +1814,20 @@ public final class Hook implements IXposedHookLoadPackage {
                         MdnsStore.appendEvent(ctx, "ext query peer=" + from + " len=" + len
                                 + " qname=" + qname);
                     } catch (Throwable ignored) { }
+                    // 通知 ShareSendActivity：iPhone 正在搜小米；用于“先接收预热、再发送”的自动切换。
+                    try {
+                        if ("_airdrop._tcp.local".equals(qname)) {
+                            android.content.Intent pi = new android.content.Intent(
+                                    "org.haotian.xoscompat.action.IPHONE_SEARCHING");
+                            pi.setPackage("org.haotian.xoscompat");
+                            pi.addFlags(android.content.Intent.FLAG_RECEIVER_FOREGROUND);
+                            pi.putExtra("peer", String.valueOf(src6));
+                            ctx.sendBroadcast(pi);
+                            if (!sMainPageOpen) {
+                                Log.i(TAG, "prewarm: iPhone searching Xiaomi -> notify app");
+                            }
+                        }
+                    } catch (Throwable ignored) { }
                     boolean directOk = sMainPageOpen && sMainSendPageOpen
                             && screenInteractive() && !passiveProbe;
                     if (directOk && src6 != null && src6.isLinkLocalAddress()) {

@@ -19,7 +19,7 @@
 ## 安装
 
 1. 打开 Wi-Fi，确认没有正在运行的 AirDrop 会话。
-2. 在 KernelSU/SukiSU 里刷入 `release/Xiaomi-iPhone_Airdrop-3.0.0-combined.zip`。
+2. 在 KernelSU/SukiSU 里刷入 `release/Xiaomi-iPhone_Airdrop-3.1.0-combined.zip`。
 3. 打开 LSPosed，启用「与iPhone隔空投送」，作用域勾选小米互传和系统分享。
 4. 重启手机。
 5. 安装后先跑一次检查：
@@ -37,6 +37,14 @@ su -c 'sh /data/adb/modules/haotian_airdrop/verify.sh'
 - 再短按一次关闭；等待被搜索时 60 秒没有真实文件传输自动关闭；主动投送时不自动关闭，直到手动关闭磁贴。
 - 分享面板选「与 Apple 设备互传」：直接进入 MiShare 发送页，不再弹投送/接收选择通知。
 - 传输过程通知由 MiShare 自己显示；本模块不再额外弹选择通知。
+
+## 3.1.0 复刻“先接收预热、再发送”的可靠路径
+
+- 用户实测发现：iPhone 正在搜小米时，先打开小米“等待被苹果搜索”的接收页，再返回/进入小米搜苹果的发送页，就能稳定搜到 iPhone。
+- 原因：接收态会启动 `AirDropReceive` + AirDropServer + NSD/BLE 广告，iPhone 先发现小米并开始查询；切到发送时 AWDL 同时持有 `{AirDropReceive=1, AirDropSend=1}`，iPhone 已把小米当可见设备，mDNS/`/Discover` 就能成功。
+- 3.1.0 自动实现（无需用户手动开接收页）：`ShareSendActivity` 在冷启动（xos0 未运行）时先 root 拉起接收前台服务，等 XOS/AirDropReceive 就绪并监听 iPhone 的 `_airdrop._tcp.local` 查询（收到后短暂等待再切发送页）；最多等 4.2 秒，2.5 秒内无查询也会继续发送页。热复用/有缓存时（xos0 已存在）跳过预热，保持 0.2 秒级搜索。
+- 实测 00:18：XOS ready for AirDropReceive 22.793 → iPhone `_airdrop` 查询 23.350 → 发送页 23.047 → 缓存重放 24.284 → `/Discover` TCP OK 24.875、`/Discover OK` 25.333 → Peer discovered 25.336（页面打开到发现 2.29s），**第一次尝试即成功、无失败重试**；refresh 恢复后持续到 #10（10.8s），未掉设备；successCount=7。
+- mDNS 记录与成功缓存继续写入 MiShare 外部 files 目录（adb 可直接拉取）；iPhone→Xiaomi 接收路径不做大改。
 
 ## 3.0.0 发现子系统重构：mDNS 记录 + 成功缓存 + 自动恢复
 
@@ -181,7 +189,7 @@ su -c 'sh /data/adb/modules/haotian_airdrop/verify.sh'
 
 ## 文件
 
-- 组合包：`release/Xiaomi-iPhone_Airdrop-3.0.0-combined.zip`
+- 组合包：`release/Xiaomi-iPhone_Airdrop-3.1.0-combined.zip`
 - 单独 APK：`release/Haotian-XOS-Compat.apk`
 - 校验：`release/SHA256SUMS`
 - 完整更新记录：`CHANGELOG.md`
