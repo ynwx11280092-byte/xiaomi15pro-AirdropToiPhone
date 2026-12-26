@@ -19,7 +19,7 @@
 ## 安装
 
 1. 打开 Wi-Fi，确认没有正在运行的 AirDrop 会话。
-2. 在 KernelSU/SukiSU 里刷入 `release/Xiaomi-iPhone_Airdrop-2.0.4-combined.zip`。
+2. 在 KernelSU/SukiSU 里刷入 `release/Xiaomi-iPhone_Airdrop-2.0.5-combined.zip`。
 3. 打开 LSPosed，启用「与iPhone隔空投送」，作用域勾选小米互传和系统分享。
 4. 重启手机。
 5. 安装后先跑一次检查：
@@ -37,6 +37,13 @@ su -c 'sh /data/adb/modules/haotian_airdrop/verify.sh'
 - 再短按一次关闭；等待被搜索时 60 秒没有真实文件传输自动关闭；主动投送时不自动关闭，直到手动关闭磁贴。
 - 分享面板选「与 Apple 设备互传」：直接进入 MiShare 发送页，不再弹投送/接收选择通知。
 - 传输过程通知由 MiShare 自己显示；本模块不再额外弹选择通知。
+
+## 2.0.5 分享入口状态收尾
+
+- 修复 Android 17 上 `pm disable-user`（state=3）被系统拒绝的问题：改用 `pm disable`（state=2），分享入口禁用/开机隐藏/关磁贴收尾才真正生效。
+- BootReceiver 增加 `MY_PACKAGE_REPLACED`，APK 更新后尝试立即 root 禁用 MiShare 自带 trampoline；开机也执行一次。
+- 投送启动瞬间写入 `haotian_share_launch` 时间戳，Hook 只在 20 秒窗口内放行 MiShare 的入口，其余时间自动隐藏，避免重启/更新后又出现两个入口。
+- 关闭磁贴的 root 命令也禁用 trampoline；TileOffActivity 兜底同样执行隐藏。
 
 ## 2.0.4 修复点进去闪退
 
@@ -111,7 +118,7 @@ su -c 'sh /data/adb/modules/haotian_airdrop/verify.sh'
 
 ## 文件
 
-- 组合包：`release/Xiaomi-iPhone_Airdrop-2.0.4-combined.zip`
+- 组合包：`release/Xiaomi-iPhone_Airdrop-2.0.5-combined.zip`
 - 单独 APK：`release/Haotian-XOS-Compat.apk`
 - 校验：`release/SHA256SUMS`
 - 完整更新记录：`CHANGELOG.md`

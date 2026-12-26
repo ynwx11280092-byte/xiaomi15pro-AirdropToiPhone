@@ -51,7 +51,8 @@ final class AirDropOpener {
 
     /** 临时启用 MiShare trampoline，让分享入口把完整 Intent 交给发送页；打开后 Hook 会再禁用。 */
     static boolean enableShareEntryViaRoot() {
-        String cmd = "pm enable --user 0 com.miui.mishare.connectivity/"
+        String cmd = "settings put global haotian_share_launch $(date +%s) >/dev/null 2>&1;"
+                + " pm enable --user 0 com.miui.mishare.connectivity/"
                 + "com.xiaomi.sharop.AirDropShareTrampolineActivity >/dev/null 2>&1;"
                 + " echo SHARE_ENTRY_OK";
         String out = runRootResult(cmd);
@@ -62,12 +63,11 @@ final class AirDropOpener {
 
     /** 隐藏 MiShare 自带的「与Apple设备互传」入口，分享面板只保留「与iPhone设备互传」。 */
     static boolean disableShareEntryViaRoot() {
-        String cmd = "pm disable-user --user 0 com.miui.mishare.connectivity/"
-                + "com.xiaomi.sharop.AirDropShareTrampolineActivity >/dev/null 2>&1;"
-                + " echo SHARE_ENTRY_DISABLED";
+        String cmd = "pm disable --user 0 com.miui.mishare.connectivity/"
+                + "com.xiaomi.sharop.AirDropShareTrampolineActivity; echo RC=$?";
         String out = runRootResult(cmd);
-        boolean ok = out.contains("SHARE_ENTRY_DISABLED");
-        Log.i("HaotianBle", "disableShareEntryViaRoot ok=" + ok);
+        boolean ok = out.contains("RC=0");
+        Log.i("HaotianBle", "disableShareEntryViaRoot ok=" + ok + " out=" + out.replace('\n', ' '));
         return ok;
     }
 

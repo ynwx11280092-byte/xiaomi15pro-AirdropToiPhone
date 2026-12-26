@@ -266,6 +266,8 @@ public class AirDropTileService extends TileService {
                 + " am startservice -a com.xiaomi.sharop.STOP_SESSION -n "
                 + MISHARE_PKG + "/com.xiaomi.sharop.service.AirDropService >/dev/null 2>&1;"
                 + " sleep 0.2; am force-stop " + MISHARE_PKG + " >/dev/null 2>&1;"
+                + " pm disable --user 0 " + MISHARE_PKG
+                + "/com.xiaomi.sharop.AirDropShareTrampolineActivity >/dev/null 2>&1;"
                 + " [ -f $N/supervisor.pid ] && kill -TERM $(cat $N/supervisor.pid) 2>/dev/null;"
                 + " pkill -TERM -f bridge-supervisor.sh 2>/dev/null;"
                 + " pkill -TERM -f 'app_process /system/bin XosBridge' 2>/dev/null;"

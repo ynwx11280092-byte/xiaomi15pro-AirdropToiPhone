@@ -2,6 +2,14 @@
 
 只记录修复过的问题和原因，不再按功能迭代展开。
 
+## v2.0.5 - 2026-12-26
+
+- 修复 Android 17 根因：`pm disable-user` 的 state=3 被 PackageManager 判定 invalid，root 禁用实际没生效；全部改用 `pm disable`（state=2）。
+- BootReceiver 开机/APK 更新（MY_PACKAGE_REPLACED）时隐藏 MiShare 自带 trampoline；投送启动写时间戳，Hook 仅在 20 秒窗口放行，其余时间自动隐藏。
+- 关闭磁贴和 TileOffActivity 的收尾也禁用 trampoline，避免投送中直接关磁贴后入口残留。
+
+只记录修复过的问题和原因，不再按功能迭代展开。
+
 ## v2.0.4 - 2026-12-26
 
 - 修复点「与iPhone设备互传」后闪退：2.0.3 在发送页 onResume 就禁用 MiShare trampoline，MiShare 检测到入口不可用会立即关页。现改为发送页打开期间保持启用，并拦截 MiShare 禁用；页面销毁后再隐藏入口，分享面板仍只保留一个入口。

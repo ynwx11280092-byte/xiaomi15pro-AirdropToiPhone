@@ -813,6 +813,24 @@ public final class Hook implements IXposedHookLoadPackage {
         }
     }
 
+    /** 没有正在发起的分享时，隐藏 MiShare 自带的重复入口；分享瞬间由 ShareSendActivity 写时间戳放行。 */
+    private static void maybeHideShareEntry(android.content.Context ctx) {
+        try {
+            if (ctx == null) return;
+            long ts = 0L;
+            try {
+                ts = android.provider.Settings.Global.getLong(ctx.getContentResolver(),
+                        "haotian_share_launch", 0L);
+            } catch (Throwable ignored) { }
+            long now = System.currentTimeMillis() / 1000L;
+            if (now - ts > 20L) {
+                ensureShareEntryDisabled(ctx);
+            } else {
+                infoThrottled("shareentry:keep", "share launch in progress, keep trampoline enabled");
+            }
+        } catch (Throwable ignored) { }
+    }
+
     private static void hookKeepShareEntry(final ClassLoader cl) {
         if (!SHARE_ENTRY_GUARD.compareAndSet(false, true)) return;
         try {
@@ -859,6 +877,10 @@ public final class Hook implements IXposedHookLoadPackage {
         } catch (Throwable t) {
             warnThrottled("shareentry:install", "share entry guard install failed (ignored)", t);
         }
+        try {
+            android.content.Context ctx = currentApplication();
+            if (ctx != null) maybeHideShareEntry(ctx);
+        } catch (Throwable ignored) { }
         Log.i(TAG, "Loaded in MIShare: MiShare duplicate entry guard");
     }
 
@@ -1142,6 +1164,7 @@ public final class Hook implements IXposedHookLoadPackage {
             return;
         }
         acquireDiscoveryWakeLock(ctx);
+        maybeHideShareEntry(ctx);
         boolean btAudio = BtAudioCompat.isAudioActive(ctx);
         if (btAudio != sBtAudioActive) {
             sBtAudioActive = btAudio;
@@ -1580,6 +1603,7 @@ public final class Hook implements IXposedHookLoadPackage {
                                 broadcastSendMode(ctx, true);
                             } else if (!sSendMode) {
                                 sSendPendingUntil = 0;
+                                maybeHideShareEntry(ctx);
                                 startAutoCloseMonitor(ctx);
                             }
                         } else {

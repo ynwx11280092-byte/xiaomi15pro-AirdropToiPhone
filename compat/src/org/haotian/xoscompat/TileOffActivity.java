@@ -18,6 +18,9 @@ public class TileOffActivity extends Activity {
                     new ComponentName(this, AirDropTileService.class));
         } catch (Throwable ignored) { }
         android.util.Log.i("HaotianBle", "TileOffActivity: tile off");
+        new Thread(new Runnable() {
+            @Override public void run() { AirDropOpener.disableShareEntryViaRoot(); }
+        }, "HaotianTileOffHide").start();
         finish();
     }
 }

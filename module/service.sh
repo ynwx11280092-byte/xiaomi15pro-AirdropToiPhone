@@ -52,7 +52,7 @@ trim_log "$NATIVE_DIR/owly-bridge.log"
 mlog "boot: service start (kernel $(uname -r), profile $PROFILE_ID)"
 wait_boot || mlog "warning: boot_completed/MIShare not ready after 180s, continuing"
 # 只保留我们自己的「与iPhone设备互传」分享入口；隐藏 MiShare 自带的「与Apple设备互传」。
-pm disable-user --user 0 com.miui.mishare.connectivity/com.xiaomi.sharop.AirDropShareTrampolineActivity >/dev/null 2>&1 || true
+pm disable --user 0 com.miui.mishare.connectivity/com.xiaomi.sharop.AirDropShareTrampolineActivity >/dev/null 2>&1 || true
 mlog "boot: running checks"
 
 # ---- 1. 内核 / 驱动 / 固件 / 校准 校验 ------------------------------------
