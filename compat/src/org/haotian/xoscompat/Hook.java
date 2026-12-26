@@ -66,6 +66,10 @@ public final class Hook implements IXposedHookLoadPackage {
     // 避免长时间高频查询触发 iPhone 限流。
     private static volatile boolean sMainPageOpen;
     private static volatile boolean sMainSendPageOpen;
+    private static volatile long sMainPageOpenedAt;
+    private static volatile boolean sColdSettleLogged;
+    private static volatile boolean sProbeDisabledLogged;
+    private static volatile boolean sProbePassiveLogged;
     private static android.os.PowerManager.WakeLock sDiscoveryWakeLock;
     private static int sAutoCloseGen;
     private static java.lang.ref.WeakReference<android.app.Activity> sLastPage;
@@ -749,6 +753,22 @@ public final class Hook implements IXposedHookLoadPackage {
         }
     }
 
+    private static boolean screenInteractive() {
+        try {
+            android.content.Context ctx = sHookCtx;
+            if (ctx == null) {
+                ctx = currentApplication();
+                if (ctx != null) sHookCtx = ctx;
+            }
+            if (ctx == null) return true;
+            android.os.PowerManager pm = (android.os.PowerManager)
+                    ctx.getSystemService(android.content.Context.POWER_SERVICE);
+            return pm == null || pm.isInteractive();
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+
     private static void notifyMainPageState(android.content.Context ctx, boolean open, boolean send) {
         try {
             android.content.Intent m = new android.content.Intent(
@@ -1357,11 +1377,19 @@ public final class Hook implements IXposedHookLoadPackage {
                     "haotian_mdns_probe", 1);
         } catch (Throwable ignored) { }
         if (probeMode == 0) {
-            Log.i(TAG, "mDNS probe disabled by setting; native RawMdnsBrowser only");
+            // 外层线程会立即重新进入本方法；必须 sleep，否则会变成热循环刷日志、拖慢整机。
+            if (!sProbeDisabledLogged) {
+                sProbeDisabledLogged = true;
+                Log.i(TAG, "mDNS probe disabled by setting; native RawMdnsBrowser only");
+            }
+            Thread.sleep(1000L);
             return;
         }
         final boolean passiveProbe = (probeMode == 2);
-        if (passiveProbe) Log.i(TAG, "mDNS probe passive mode: listen/fanout/refresh only, no outgoing queries");
+        if (passiveProbe && !sProbePassiveLogged) {
+            sProbePassiveLogged = true;
+            Log.i(TAG, "mDNS probe passive mode: listen/fanout/refresh only, no outgoing queries");
+        }
         acquireDiscoveryWakeLock(ctx);
         ensureShareEntryEnabled(ctx);
         boolean btAudio = BtAudioCompat.isAudioActive(ctx);
@@ -1422,6 +1450,7 @@ public final class Hook implements IXposedHookLoadPackage {
             Log.i(TAG, "mDNS probe ready on xos0 " + local);
 
             long start = System.currentTimeMillis();
+            final long sessionStart = start;
             long nextMc = 0, nextUnicast = 0, fanoutWinStart = -1000, lastStat = 0, lastNetCheck = 0;
             int queries = 0, mcCount = 0, rx = 0, extRx = 0, extResp = 0, extQuery = 0;
             int fanout = 0, fanoutWin = 0, logged = 0;
@@ -1446,7 +1475,15 @@ public final class Hook implements IXposedHookLoadPackage {
                 }
                 long now = System.currentTimeMillis();
                 long elapsed = now - start;
-                boolean allowQueries = sMainPageOpen && sMainSendPageOpen;
+                // 冷启动 XOS 后约 1.5 秒内，AirDrop 的 TCP /Discover 常报 LINK_ERROR/CONNECT_FAILED
+                // （23:22:45 实测：mDNS 已找到 iPhone，但 /Discover 连续失败 3 次后休眠 30 秒）。
+                // 冷页面（页面在探测刚启动的 1.5 秒内打开）先等 XOS 链路稳定再发第一个查询；
+                // 热页面（页面打开时 XOS 已经稳定）不等待，保持 0.2~0.4 秒发现。
+                boolean coldSettle = sMainPageOpenedAt > 0
+                        && sMainPageOpenedAt <= sessionStart + 1500L
+                        && now < sessionStart + 1500L;
+                boolean allowQueries = sMainPageOpen && sMainSendPageOpen && screenInteractive()
+                        && !coldSettle;
                 // XOS 在接收↔发送/重绑时会注册新的 xos0 Network；旧 DatagramChannel 仍绑在旧 network 上，
                 // 后续单播会报 Network is unreachable、组播也发不出去。检测到 network 变化立刻让外层重启探测。
                 if (now - lastNetCheck >= 500L) {
@@ -1530,6 +1567,10 @@ public final class Hook implements IXposedHookLoadPackage {
                     if (mcCount <= 4) Log.i(TAG, "mDNS multicast QM #" + mcCount);
                     nextMc = now + (elapsed < 2000 ? 500 : (elapsed < 5000 ? 1500 : (elapsed < 10000 ? 3000 : (elapsed < 20000 ? 6000 : 10000))));
                 }
+                if (coldSettle && sMainPageOpen && sMainSendPageOpen && !sColdSettleLogged) {
+                    sColdSettleLogged = true;
+                    Log.i(TAG, "mDNS cold settle: wait " + (sessionStart + 1500L - now) + "ms after XOS ready");
+                }
                 if (now - lastStat >= 5000L) {
                     lastStat = now;
                     Log.i(TAG, "mDNS stats extRx=" + extRx + " extResp=" + extResp
@@ -1577,16 +1618,23 @@ public final class Hook implements IXposedHookLoadPackage {
                         Log.i(TAG, "mDNS ext query qname=" + mdnsQuestionName(data, len)
                                 + " from=" + from);
                     }
-                    if (allowQueries && !passiveProbe && src6 != null && src6.isLinkLocalAddress()) {
+                    boolean directOk = sMainPageOpen && sMainSendPageOpen
+                            && screenInteractive() && !passiveProbe;
+                    if (directOk && src6 != null && src6.isLinkLocalAddress()) {
                         try {
                             java.net.Inet6Address scoped = java.net.Inet6Address.getByAddress(
                                     null, src6.getAddress(), nif.getIndex());
                             ch.send(java.nio.ByteBuffer.wrap(buildPtrQuery(true)),
                                     new java.net.InetSocketAddress(scoped, 5353));
                             directQu++;
-                            nextMc = now + 150;
-                            nextUnicast = now + 300;
-                            if (directQu <= 10) Log.i(TAG, "mDNS direct QU on query -> " + src6);
+                            // 冷启动 settle 期间只回应 iPhone 的查询（单播，不刷组播），
+                            // 但不提前触发主动查询；settle 结束后才恢复正常节奏。
+                            if (!coldSettle) {
+                                nextMc = now + 150;
+                                nextUnicast = now + 300;
+                            }
+                            if (directQu <= 10) Log.i(TAG, "mDNS direct QU on query -> " + src6
+                                    + (coldSettle ? " (cold settle)" : ""));
                         } catch (Throwable e) {
                             sendErr++;
                             if (sendErr <= 5) Log.w(TAG, "mDNS direct QU failed: " + e);
@@ -1811,6 +1859,7 @@ public final class Hook implements IXposedHookLoadPackage {
             final boolean sendPage = sendPages[idx];
             hookPageLifecycle(c, "onResume", true, sendPage);
             hookPageLifecycle(c, "onDestroy", false, sendPage);
+            hookPagePause(c, sendPage);
             try {
                 java.lang.reflect.Method create = findDeclaredMethod(c, "onCreate", android.os.Bundle.class);
                 hookQuietly("page-flag:" + c.getSimpleName(), create, new XC_MethodHook() {
@@ -1881,6 +1930,30 @@ public final class Hook implements IXposedHookLoadPackage {
             Log.i(TAG, "Loaded in MIShare: send page finish keeper");
         } catch (Throwable t) {
             warnThrottled("sendkeep:install", "send page finish keeper failed (ignored)", t);
+        }
+    }
+
+    /** 页面 onPause/onStop（返回桌面、锁屏、切走）时立刻关掉主进程的查询门控；无线电仍保持热。 */
+    private static void hookPagePause(final Class<?> c, final boolean sendPage) {
+        for (final String mname : new String[]{"onPause", "onStop"}) {
+            try {
+                // onPause/onStop 是 protected 且常由 Activity 基类实现，必须沿父类找 declared method；
+                // getMethod 只能找到 public，之前导致 onPause hook 静默失败、切后台后仍在发查询。
+                java.lang.reflect.Method m = findDeclaredMethod(c, mname);
+                if (m == null) continue;
+                hookQuietly("page-pause:" + c.getSimpleName() + ":" + mname, m, new XC_MethodHook() {
+                    @Override protected void beforeHookedMethod(MethodHookParam param) {
+                        try {
+                            android.content.Context ctx = currentApplication();
+                            if (ctx == null) return;
+                            sHookCtx = ctx;
+                            notifyMainPageState(ctx, false, sendPage || sSendMode);
+                            Log.i(TAG, "page paused (" + mname + "): mDNS query gate off");
+                        } catch (Throwable ignored) { }
+                    }
+                });
+                Log.i(TAG, "page pause hook installed: " + c.getSimpleName() + ":" + mname);
+            } catch (Throwable ignored) { }
         }
     }
 
@@ -2056,6 +2129,7 @@ public final class Hook implements IXposedHookLoadPackage {
                                             sSendMode = sm;
                                             if (!sm) sSendPendingUntil = 0;
                                             if (sm) {
+                                                if (!sMainPageOpen) sMainPageOpenedAt = System.currentTimeMillis();
                                                 sMainPageOpen = true;
                                                 sMainSendPageOpen = true;
                                                 sMdnsBurst = true;
@@ -2067,6 +2141,7 @@ public final class Hook implements IXposedHookLoadPackage {
                                                 .equals(intent.getAction())) {
                                             boolean op = intent.getBooleanExtra("open", false);
                                             boolean sp = intent.getBooleanExtra("send", false);
+                                            if (op && !sMainPageOpen) sMainPageOpenedAt = System.currentTimeMillis();
                                             sMainPageOpen = op;
                                             sMainSendPageOpen = op && sp;
                                             if (op && sp) sMdnsBurst = true;

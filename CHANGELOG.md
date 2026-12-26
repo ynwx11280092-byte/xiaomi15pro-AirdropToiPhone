@@ -2,6 +2,16 @@
 
 只记录修复过的问题和原因，不再按功能迭代展开。
 
+## v2.2.7 - 2026-12-26
+
+- 23:21 用户实测热复用：页面→Peer discovered 0.17s/0.43s/0.20s；23:01 稳 91s（refresh 77、silentMs=27）。
+- 23:22 冷启动 `/Discover` 失败：mDNS 已找到 iPhone，但 LINK_ERROR/CONNECT_FAILED 后休眠 30s；增加冷启动 1.5s XOS settle，期间仍直接单播回问 iPhone 查询。
+- 23:26/36/38/39 iPhone 只查询不回包（extQuery=1/extResp=0）；passive 模式 q=0 证明原生 browser 不主动查询，需要 iPhone 保持亮屏 + 隔空投送面板停留。
+- 修复 onPause/onStop protected 方法 hook 失败导致切后台仍发查询；实测 Home 后 q 冻结。
+- 修复诊断模式 0/2 的热循环/日志刷屏。
+
+只记录修复过的问题和原因，不再按功能迭代展开。
+
 ## v2.2.2 - 2026-12-26
 
 - 实测 23:01:24 iPhone 应答：Peer found 5ms，Peer discovered 466ms；mDNS 重放 77 次，持续 91 秒未 eviction。

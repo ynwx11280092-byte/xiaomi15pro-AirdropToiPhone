@@ -19,7 +19,7 @@
 ## 安装
 
 1. 打开 Wi-Fi，确认没有正在运行的 AirDrop 会话。
-2. 在 KernelSU/SukiSU 里刷入 `release/Xiaomi-iPhone_Airdrop-2.2.2-combined.zip`。
+2. 在 KernelSU/SukiSU 里刷入 `release/Xiaomi-iPhone_Airdrop-2.2.7-combined.zip`。
 3. 打开 LSPosed，启用「与iPhone隔空投送」，作用域勾选小米互传和系统分享。
 4. 重启手机。
 5. 安装后先跑一次检查：
@@ -37,6 +37,14 @@ su -c 'sh /data/adb/modules/haotian_airdrop/verify.sh'
 - 再短按一次关闭；等待被搜索时 60 秒没有真实文件传输自动关闭；主动投送时不自动关闭，直到手动关闭磁贴。
 - 分享面板选「与 Apple 设备互传」：直接进入 MiShare 发送页，不再弹投送/接收选择通知。
 - 传输过程通知由 MiShare 自己显示；本模块不再额外弹选择通知。
+
+## 2.2.7 冷启动 /Discover 与后台查询收尾
+
+- 23:21 用户连续实测：iPhone 有应答时，页面打开 → Peer discovered **0.17s / 0.43s / 0.20s**，热无线电复用成立；设备持续刷新（23:01 那轮稳 91 秒、重放 77 次，silentMs=27）。
+- 23:22 冷启动复现：XOS 45.411 启动、mDNS 45.662 已拿到 iPhone 应答，但 AirDrop TCP `/Discover` 47.103 `LINK_ERROR`、49.204/53.403 `CONNECT_FAILED`，随后休眠 30 秒——这是“第一次 30 秒不出现”的另一个根因。2.2.4/2.2.5 增加：冷启动等 XOS 稳定 1.5 秒再主动查询，期间仍秒回 iPhone 查询。
+- 23:26/23:36/23:38/23:39 多次日志：iPhone 只发 1 个 `_airdrop._tcp.local` 查询，随后对我们的 130+ 次查询 **0 应答**；passive 模式（q=0，不主动查询）确认原生 RawMdnsBrowser 自己不发查询，必须由我们主动查询触发 iPhone 应答。iPhone 没回包时任何模式都发现不了——需保持 iPhone 亮屏、自动锁定 5 分钟/永不，选完“所有人（10分钟）”后重新打开并停留隔空投送面板（选择和锁屏都会让面板退出）。
+- 23:44 修复 `onPause/onStop` hook：Android Activity 的 onPause/onStop 是 protected，之前用 getMethod 查找静默失败，页面切后台后仍在发查询；改为沿父类 findDeclaredMethod。实测按 Home 后立即 `page paused`，q 冻结（13→13），无线电保持。
+- 2.2.6 修复 native-only 诊断模式热循环；2.2.7 修复 passive 模式日志刷屏。
 
 ## 2.2.2 只在发送页查询 + 网络重绑（实测稳定）
 
@@ -159,7 +167,7 @@ su -c 'sh /data/adb/modules/haotian_airdrop/verify.sh'
 
 ## 文件
 
-- 组合包：`release/Xiaomi-iPhone_Airdrop-2.2.2-combined.zip`
+- 组合包：`release/Xiaomi-iPhone_Airdrop-2.2.7-combined.zip`
 - 单独 APK：`release/Haotian-XOS-Compat.apk`
 - 校验：`release/SHA256SUMS`
 - 完整更新记录：`CHANGELOG.md`
