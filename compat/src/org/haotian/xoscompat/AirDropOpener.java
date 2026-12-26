@@ -78,6 +78,14 @@ final class AirDropOpener {
         runRootResult(cmd);
     }
 
+    /** 诊断开关：mDNS 探测模式 1=完整 2=只监听/扇出/刷新 0=只用原生 RawMdnsBrowser。 */
+    static void setProbeModeViaRoot(int mode) {
+        String cmd = "settings put global haotian_mdns_probe " + mode
+                + " >/dev/null 2>&1; echo PROBE_MODE_" + mode;
+        String out = runRootResult(cmd);
+        Log.i("HaotianBle", "setProbeModeViaRoot(" + mode + ")=" + out.replace('\n', ' '));
+    }
+
     /** 跨进程投送模式标记：页面关闭后保持发现/无线电热，直到关闭磁贴。 */
     static void setSendModeViaRoot(int mode) {
         String cmd = "settings put global haotian_send_mode " + mode

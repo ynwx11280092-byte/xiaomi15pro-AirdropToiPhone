@@ -2,6 +2,16 @@
 
 只记录修复过的问题和原因，不再按功能迭代展开。
 
+## v2.2.2 - 2026-12-26
+
+- 实测 23:01:24 iPhone 应答：Peer found 5ms，Peer discovered 466ms；mDNS 重放 77 次，持续 91 秒未 eviction。
+- 多次失败日志：iPhone 发来 `_airdrop._tcp.local` 查询但 0 应答；iPhone 可见小米不等于其接收侧为所有人。
+- 修复 XOS 重绑后探测 socket 绑旧 network（14 次 Network is unreachable）；检测到 network 变化立即重启探测。
+- 查询只在发送页打开时发送，页面关闭/接收页 q 归零；查询退避 300ms→8s，收到 iPhone 查询 2~6ms 内直接单播 QU。
+- 新增 probe 模式诊断开关。
+
+只记录修复过的问题和原因，不再按功能迭代展开。
+
 ## v2.2.0 - 2026-12-26
 
 - 实测冷启动时间线：`startDomestXOsComm` 22:23:20.272 → `XOS started` 22:23:27.603，无线电启动 7.3s；mDNS 就绪后 53ms 收到 iPhone 应答，0.7s 完成 /Discover。

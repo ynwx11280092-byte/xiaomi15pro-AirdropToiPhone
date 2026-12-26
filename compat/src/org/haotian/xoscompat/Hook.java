@@ -62,6 +62,10 @@ public final class Hook implements IXposedHookLoadPackage {
     private static volatile android.content.Context sHookCtx;
     private static volatile long sGlobalSendCheckedAt;
     private static volatile boolean sGlobalSendValue;
+    // 主进程视角：发送页当前是否在前台。只在页面打开时发 mDNS 查询，页面关闭/接收页保持无线电热但不刷查询，
+    // 避免长时间高频查询触发 iPhone 限流。
+    private static volatile boolean sMainPageOpen;
+    private static volatile boolean sMainSendPageOpen;
     private static android.os.PowerManager.WakeLock sDiscoveryWakeLock;
     private static int sAutoCloseGen;
     private static java.lang.ref.WeakReference<android.app.Activity> sLastPage;
@@ -745,6 +749,18 @@ public final class Hook implements IXposedHookLoadPackage {
         }
     }
 
+    private static void notifyMainPageState(android.content.Context ctx, boolean open, boolean send) {
+        try {
+            android.content.Intent m = new android.content.Intent(
+                    "org.haotian.xoscompat.action.PAGE_STATE_STATE");
+            m.setPackage(MISHARE_PKG);
+            m.addFlags(android.content.Intent.FLAG_RECEIVER_FOREGROUND);
+            m.putExtra("open", open);
+            m.putExtra("send", send);
+            ctx.sendBroadcast(m);
+        } catch (Throwable ignored) { }
+    }
+
     private static void nudgeMdnsBurst() {
         sMdnsBurst = true;
     }
@@ -1271,6 +1287,35 @@ public final class Hook implements IXposedHookLoadPackage {
         return q;
     }
 
+    /** 解析 mDNS 查询的第一个 QNAME，用于确认 iPhone 是否在查询 _airdrop._tcp.local。 */
+    private static String mdnsQuestionName(byte[] d, int len) {
+        try {
+            if (d == null || len < 17) return "?";
+            int pos = 12;
+            StringBuilder sb = new StringBuilder();
+            int jumps = 0;
+            while (pos < len && jumps < 20) {
+                int l = d[pos] & 0xff;
+                if (l == 0) break;
+                if ((l & 0xc0) == 0xc0) {
+                    if (pos + 1 >= len) break;
+                    int ptr = ((l & 0x3f) << 8) | (d[pos + 1] & 0xff);
+                    if (ptr >= len || ptr >= pos) break;
+                    pos = ptr;
+                    jumps++;
+                    continue;
+                }
+                if (pos + 1 + l > len) break;
+                if (sb.length() > 0) sb.append('.');
+                sb.append(new String(d, pos + 1, l, "UTF-8"));
+                pos += 1 + l;
+            }
+            return sb.length() == 0 ? "?" : sb.toString();
+        } catch (Throwable t) {
+            return "?";
+        }
+    }
+
     private static void runMdnsProbeSession() throws Throwable {
         Object app = Class.forName("android.app.ActivityThread")
                 .getMethod("currentApplication").invoke(null);
@@ -1306,6 +1351,17 @@ public final class Hook implements IXposedHookLoadPackage {
             Thread.sleep(3000);
             return;
         }
+        int probeMode = 1;
+        try {
+            probeMode = android.provider.Settings.Global.getInt(ctx.getContentResolver(),
+                    "haotian_mdns_probe", 1);
+        } catch (Throwable ignored) { }
+        if (probeMode == 0) {
+            Log.i(TAG, "mDNS probe disabled by setting; native RawMdnsBrowser only");
+            return;
+        }
+        final boolean passiveProbe = (probeMode == 2);
+        if (passiveProbe) Log.i(TAG, "mDNS probe passive mode: listen/fanout/refresh only, no outgoing queries");
         acquireDiscoveryWakeLock(ctx);
         ensureShareEntryEnabled(ctx);
         boolean btAudio = BtAudioCompat.isAudioActive(ctx);
@@ -1366,9 +1422,10 @@ public final class Hook implements IXposedHookLoadPackage {
             Log.i(TAG, "mDNS probe ready on xos0 " + local);
 
             long start = System.currentTimeMillis();
-            long nextMc = 0, nextUnicast = 0, fanoutWinStart = -1000, lastStat = 0;
+            long nextMc = 0, nextUnicast = 0, fanoutWinStart = -1000, lastStat = 0, lastNetCheck = 0;
             int queries = 0, mcCount = 0, rx = 0, extRx = 0, extResp = 0, extQuery = 0;
             int fanout = 0, fanoutWin = 0, logged = 0;
+            int uniSent = 0, mcSent = 0, sendErr = 0, directQu = 0;
             byte[] lastResp = null;
             long lastRespAt = 0, lastRefreshAt = 0;
             int refreshes = 0;
@@ -1389,6 +1446,23 @@ public final class Hook implements IXposedHookLoadPackage {
                 }
                 long now = System.currentTimeMillis();
                 long elapsed = now - start;
+                boolean allowQueries = sMainPageOpen && sMainSendPageOpen;
+                // XOS 在接收↔发送/重绑时会注册新的 xos0 Network；旧 DatagramChannel 仍绑在旧 network 上，
+                // 后续单播会报 Network is unreachable、组播也发不出去。检测到 network 变化立刻让外层重启探测。
+                if (now - lastNetCheck >= 500L) {
+                    lastNetCheck = now;
+                    android.net.Network cur = null;
+                    try {
+                        for (android.net.Network n : cm.getAllNetworks()) {
+                            android.net.LinkProperties lp = cm.getLinkProperties(n);
+                            if (lp != null && "xos0".equals(lp.getInterfaceName())) { cur = n; break; }
+                        }
+                    } catch (Throwable ignored) { }
+                    if (cur == null || !cur.equals(target)) {
+                        Log.i(TAG, "mDNS network changed; restart probe old=" + target + " new=" + cur);
+                        return;
+                    }
+                }
                 // iPhone 的 mDNS 应答往往只来一两次；MiShare RawMdnsBrowser 9.5 秒没刷新
                 // 就会判 Peer quiet 并做 TCP 探活，失败直接踢掉设备。缓存最后一次应答并
                 // 每 1.2 秒重放给组播，保持设备在列表里稳定可点。
@@ -1408,7 +1482,7 @@ public final class Hook implements IXposedHookLoadPackage {
                     }
                 }
                 // 单播 QU：对最近在 xos0 上出现过的 Apple 设备逐个问，速度快且不制造组播风暴。
-                if (now >= nextUnicast) {
+                if (allowQueries && !passiveProbe && now >= nextUnicast) {
                     java.util.List<java.net.Inet6Address> peers = recentPeers();
                     if (!peers.isEmpty()) {
                         byte[] quq = buildPtrQuery(true);
@@ -1420,35 +1494,48 @@ public final class Hook implements IXposedHookLoadPackage {
                                         null, peer.getAddress(), nif.getIndex());
                                 ch.send(java.nio.ByteBuffer.wrap(quq),
                                         new java.net.InetSocketAddress(scoped, 5353));
-                                sent++;
+                                sent++; uniSent++;
                                 if (queries <= 6 && sent == 1) {
                                     Log.i(TAG, "mDNS unicast QU -> " + peer
                                             + " (peers=" + peers.size() + ")");
                                 }
-                            } catch (Throwable e) { }
+                            } catch (Throwable e) {
+                                sendErr++;
+                                if (sendErr <= 5) Log.w(TAG, "mDNS unicast send failed: " + e);
+                            }
                         }
                         queries++;
                     }
-                    nextUnicast = now + (elapsed < 3000 ? 40 : (elapsed < 10000 ? 80 : (elapsed < 30000 ? 160 : 320)));
+                    // 降频：原 40ms 单播 + 80ms 组播约 20 次/秒，实测 iPhone 会限流/不应答；
+                    // 改为 120ms 单播、250ms 组播，收到 iPhone 查询时再立即回问。
+                    // 只在发送页打开时查询；间隔按 mDNS 退避思路逐渐拉长，避免 iPhone 限流。
+                    nextUnicast = now + (elapsed < 2000 ? 300 : (elapsed < 5000 ? 800 : (elapsed < 10000 ? 1500 : (elapsed < 20000 ? 3000 : (elapsed < 40000 ? 5000 : 8000)))));
                 }
-                // 组播查询降频：mDNS 规范不建议高频重复问同一问题，iPhone 可能限流；
-                // 前 1.5 秒 80ms 一次，之后 200/400/800ms；组播 QU 与 QM 交替。
-                if (now >= nextMc) {
+                // 组播查询降频：mDNS 规范不建议高频重复问同一问题，实测 20 次/秒会让 iPhone 限流；
+                // 前 1.5 秒 250ms 一次，之后 500/1000/2000ms，全部 QM。
+                if (allowQueries && !passiveProbe && now >= nextMc) {
                     // 组播查询一律用 QM：让 iPhone 把应答发到组播组，原生 RawMdnsBrowser
                     // 能直接收到，不再依赖我们抢单播再转发。
                     boolean qu = false;
                     mcCount++;
                     byte[] q = buildPtrQuery(qu);
-                    try { ch.send(java.nio.ByteBuffer.wrap(q), dst); } catch (Throwable e) { }
+                    try {
+                        ch.send(java.nio.ByteBuffer.wrap(q), dst);
+                        mcSent++;
+                    } catch (Throwable e) {
+                        sendErr++;
+                        if (sendErr <= 5) Log.w(TAG, "mDNS multicast send failed: " + e);
+                    }
                     queries++;
                     if (mcCount <= 4) Log.i(TAG, "mDNS multicast QM #" + mcCount);
-                    nextMc = now + (elapsed < 1500 ? 80 : (elapsed < 5000 ? 200 : (elapsed < 15000 ? 400 : 800)));
+                    nextMc = now + (elapsed < 2000 ? 500 : (elapsed < 5000 ? 1500 : (elapsed < 10000 ? 3000 : (elapsed < 20000 ? 6000 : 10000))));
                 }
                 if (now - lastStat >= 5000L) {
                     lastStat = now;
                     Log.i(TAG, "mDNS stats extRx=" + extRx + " extResp=" + extResp
                             + " extQuery=" + extQuery + " peers=" + recentPeerCount()
-                            + " fanout=" + fanout);
+                            + " fanout=" + fanout + " q=" + queries + " uni=" + uniSent
+                            + " mc=" + mcSent + " err=" + sendErr);
                 }
                 rbuf.clear();
                 java.net.SocketAddress from = ch.receive(rbuf);
@@ -1483,7 +1570,30 @@ public final class Hook implements IXposedHookLoadPackage {
                     cachePeer(ctx, src6);
                     if (extRx <= 20) Log.i(TAG, "mDNS peer cached " + src6);
                 }
-                if (!isResp) continue;   // iPhone 的查询包：只记地址，不扇出
+                if (!isResp) {
+                    // iPhone 查询包：打印 QNAME 确认是不是 _airdrop._tcp.local，并立即单播 QU，
+                    // 避免它只把面板开一瞬间、等不到我们下一轮定时查询。
+                    if (extQuery <= 5) {
+                        Log.i(TAG, "mDNS ext query qname=" + mdnsQuestionName(data, len)
+                                + " from=" + from);
+                    }
+                    if (allowQueries && !passiveProbe && src6 != null && src6.isLinkLocalAddress()) {
+                        try {
+                            java.net.Inet6Address scoped = java.net.Inet6Address.getByAddress(
+                                    null, src6.getAddress(), nif.getIndex());
+                            ch.send(java.nio.ByteBuffer.wrap(buildPtrQuery(true)),
+                                    new java.net.InetSocketAddress(scoped, 5353));
+                            directQu++;
+                            nextMc = now + 150;
+                            nextUnicast = now + 300;
+                            if (directQu <= 10) Log.i(TAG, "mDNS direct QU on query -> " + src6);
+                        } catch (Throwable e) {
+                            sendErr++;
+                            if (sendErr <= 5) Log.w(TAG, "mDNS direct QU failed: " + e);
+                        }
+                    }
+                    continue;   // 查询包不扇出到组播
+                }
                 long h = 0;
                 int n = Math.min(len, 48);
                 for (int k = 0; k < n; k++) h = h * 31 + (data[k] & 0xff);
@@ -1509,7 +1619,8 @@ public final class Hook implements IXposedHookLoadPackage {
             }
             Log.i(TAG, "mDNS probe done rx=" + rx + " extRx=" + extRx + " extResp=" + extResp
                     + " extQuery=" + extQuery + " fanout=" + fanout + " refreshes=" + refreshes
-                    + " queries=" + queries + " peers=" + recentPeerCount());
+                    + " queries=" + queries + " uni=" + uniSent + " mc=" + mcSent
+                    + " err=" + sendErr + " peers=" + recentPeerCount());
         } finally {
             if (ch != null) { try { ch.close(); } catch (Throwable ignored) { } }
             if (!"1".equals(xosExclusiveValue())) releaseDiscoveryWakeLock();
@@ -1795,6 +1906,7 @@ public final class Hook implements IXposedHookLoadPackage {
                             }
                             sAirDropRequested = true;
                             broadcastPageState(ctx, true);
+                            notifyMainPageState(ctx, true, sendPage);
                             nudgeMdnsBurst();
                             acquireDiscoveryWakeLock(ctx);
                             sHookCtx = ctx;
@@ -1808,7 +1920,10 @@ public final class Hook implements IXposedHookLoadPackage {
                                 new android.os.Handler(android.os.Looper.getMainLooper())
                                         .postDelayed(new Runnable() {
                                     @Override public void run() {
-                                        if (isSending()) broadcastSendMode(ctxR, true);
+                                        if (isSending()) {
+                                            broadcastSendMode(ctxR, true);
+                                            notifyMainPageState(ctxR, true, true);
+                                        }
                                     }
                                 }, 1500L);
                             } else if (!sSendMode) {
@@ -1829,6 +1944,7 @@ public final class Hook implements IXposedHookLoadPackage {
                                         if (sPageCount <= 0 && gen == sPageGeneration) off = true;
                                     }
                                     if (off) {
+                                        notifyMainPageState(ctx, false, sendPage || sSendMode);
                                         if (sendPage || sSendMode) {
                                             // 主动投送期间页面退出也不停会话/磁贴，直到用户关闭磁贴。
                                             Log.i(TAG, "send page closed; keep AirDrop alive until tile off");
@@ -1939,7 +2055,22 @@ public final class Hook implements IXposedHookLoadPackage {
                                             boolean sm = intent.getBooleanExtra("send", false);
                                             sSendMode = sm;
                                             if (!sm) sSendPendingUntil = 0;
+                                            if (sm) {
+                                                sMainPageOpen = true;
+                                                sMainSendPageOpen = true;
+                                                sMdnsBurst = true;
+                                            }
                                             Log.i(TAG, "main process send mode=" + sm);
+                                            return;
+                                        }
+                                        if (intent != null && "org.haotian.xoscompat.action.PAGE_STATE_STATE"
+                                                .equals(intent.getAction())) {
+                                            boolean op = intent.getBooleanExtra("open", false);
+                                            boolean sp = intent.getBooleanExtra("send", false);
+                                            sMainPageOpen = op;
+                                            sMainSendPageOpen = op && sp;
+                                            if (op && sp) sMdnsBurst = true;
+                                            Log.i(TAG, "main page open=" + op + " send=" + sp);
                                             return;
                                         }
                                         if (intent != null && "org.haotian.xoscompat.action.CLOSE_AIRDROP_SILENT"
@@ -2121,6 +2252,7 @@ public final class Hook implements IXposedHookLoadPackage {
                             // 主进程拿不到 send mode，页面关闭后的 warm 保持就不会生效。
                             if (isMainMiShareProcess()) {
                                 filter.addAction("org.haotian.xoscompat.action.SEND_MODE_STATE");
+                                filter.addAction("org.haotian.xoscompat.action.PAGE_STATE_STATE");
                             }
                             ctx.registerReceiver(receiver, filter,
                                     android.content.Context.RECEIVER_EXPORTED);

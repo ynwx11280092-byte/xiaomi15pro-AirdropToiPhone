@@ -18,8 +18,12 @@ public class TileOffActivity extends Activity {
                     new ComponentName(this, AirDropTileService.class));
         } catch (Throwable ignored) { }
         android.util.Log.i("HaotianBle", "TileOffActivity: tile off");
+        final int probeMode = getIntent() == null ? -1 : getIntent().getIntExtra("probe_mode", -1);
         new Thread(new Runnable() {
-            @Override public void run() { AirDropOpener.enableShareEntryViaRoot(); }
+            @Override public void run() {
+                if (probeMode >= 0) AirDropOpener.setProbeModeViaRoot(probeMode);
+                AirDropOpener.enableShareEntryViaRoot();
+            }
         }, "HaotianTileOffHide").start();
         finish();
     }
